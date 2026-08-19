@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// serialize(), and the round-trip property that keeps parse() and serialize()
+// honest about each other.
+
+#include "support.h"
+
+using mircale::Message;
+using mircale::parse;
+using mircale::serialize;
+
+namespace {
+
+/// Parses then re-serialises, which must reproduce the input byte for byte
+/// for any line already in canonical form.
+void expectRoundTrip(std::string_view line) {
+    const mircale::ParseResult result = parse(line);
+    CHECK_EQ(result.error, mircale::ParseError::None);
+    CHECK_EQ(serialize(result.message), std::string(line));
+}
+
+}  // namespace
+
+TEST(round_trips_canonical_lines) {
+    expectRoundTrip("PING :LAG1467893222");
+    expectRoundTrip("NICK mircale");
+    expectRoundTrip("USER mircale 0 * :Mircale IRC");
+    expectRoundTrip(":jonaz!~jonaz@host.example PRIVMSG #linux :hello world");
+    expectRoundTrip(":jonaz!~jonaz@host.example JOIN #mircale");
+    expectRoundTrip(":irc.libera.chat 353 mynick = #linux :mynick @op +voiced");
+    expectRoundTrip(":op!u@h MODE #chan +ooo alice bob carol");
+    expectRoundTrip(":irc.libera.chat CAP * LS :multi-prefix sasl");
+    expectRoundTrip("@time=2026-08-19T18:00:00.000Z :jonaz!u@h PRIVMSG #c :hi");
+    expectRoundTrip("@a=1;b=2 PING :x");
+    expectRoundTrip("@valueless PING :x");
+    expectRoundTrip(":jonaz!u@h QUIT");
+}
+
+TEST(colon_is_added_only_where_it_is_needed) {
+    // trailing defaults to false, so a hand-built message gets a colon only
+    // where the parameter could not otherwise be read back.
+    Message msg;
+    msg.command = "PRIVMSG";
+    msg.params = {"#chan", "plain"};
+    CHECK_EQ(serialize(msg), "PRIVMSG #chan plain");
+
+    msg.params = {"#chan", "two words"};
+    CHECK_EQ(serialize(msg), "PRIVMSG #chan :two words");
+
+    msg.params = {"#chan", ""};
+    CHECK_EQ(serialize(msg), "PRIVMSG #chan :");
+
+    msg.params = {"#chan", ":starts with colon"};
+    CHECK_EQ(serialize(msg), "PRIVMSG #chan ::starts with colon");
+}
+
+TEST(serialises_a_prefix) {
+    Message msg;
+    msg.prefix = {"jonaz", "~jonaz", "host.example"};
+    msg.command = "PRIVMSG";
+    msg.params = {"#c", "hi"};
+    msg.trailing = true;
+    CHECK_EQ(serialize(msg), ":jonaz!~jonaz@host.example PRIVMSG #c :hi");
+
+    msg.prefix = {"irc.example.net", "", ""};
+    CHECK_EQ(serialize(msg), ":irc.example.net PRIVMSG #c :hi");
+
+    msg.prefix = {"jonaz", "", "host.example"};
+    CHECK_EQ(serialize(msg), ":jonaz@host.example PRIVMSG #c :hi");
+}
+
+TEST(escapes_tag_values_on_the_way_out) {
+    Message msg;
+    msg.command = "PING";
+    msg.tags.set("k", "a;b");
+    CHECK_EQ(serialize(msg), "@k=a\\:b PING");
+
+    msg.tags.clear();
+    msg.tags.set("k", "a b");
+    CHECK_EQ(serialize(msg), "@k=a\\sb PING");
+
+    msg.tags.clear();
+    msg.tags.set("k", "a\\b");
+    CHECK_EQ(serialize(msg), "@k=a\\\\b PING");
+
+    msg.tags.clear();
+    msg.tags.set("k", "a\r\nb");
+    CHECK_EQ(serialize(msg), "@k=a\\r\\nb PING");
+}
+
+TEST(tag_escaping_survives_a_full_round_trip) {
+    const std::string original = "@k=semi\\:space\\sslash\\\\end PRIVMSG #c :hi";
+    const mircale::ParseResult first = parse(original);
+    CHECK_EQ(first.error, mircale::ParseError::None);
+    CHECK_EQ(first.message.tags.value("k"), "semi;space slash\\end");
+    CHECK_EQ(serialize(first.message), original);
+}
+
+TEST(normalisations_that_are_not_byte_identical) {
+    // An empty tag value collapses to the valueless form, and runs of spaces
+    // between fields collapse to one. Both are semantically identical and
+    // documented on serialize().
+    CHECK_EQ(serialize(mustParse("@foo= PING :x")), "@foo PING :x");
+    CHECK_EQ(serialize(mustParse("PRIVMSG   #c    :hi")), "PRIVMSG #c :hi");
+}
+
+TEST(round_trip_is_stable_after_the_first_pass) {
+    // Even where the first pass normalises, a second pass must change nothing
+    // further — otherwise the two functions disagree about canonical form.
+    for (const std::string_view line : {
+             "@foo= PING :x",
+             "PRIVMSG   #c    :hi",
+             ":a!b@c   PRIVMSG   #d   :e f",
+             "@a;;b PING :x",
+         }) {
+        const std::string once = serialize(mustParse(line));
+        const std::string twice = serialize(mustParse(once));
+        CHECK_EQ(twice, once);
+    }
+}

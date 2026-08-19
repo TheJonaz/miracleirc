@@ -1,0 +1,11 @@
+add_executable(mircale_tests
+    testing.cpp
+    test_parser.cpp
+    test_tags.cpp
+    test_malformed.cpp
+    test_serialize.cpp)
+
+target_include_directories(mircale_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mircale_tests PRIVATE mircale mircale_warnings)
+
+add_test(NAME mircale_tests COMMAND mircale_tests)

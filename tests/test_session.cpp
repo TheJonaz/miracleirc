@@ -1,0 +1,626 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The protocol state machine, driven entirely by feeding it strings and
+// reading back what it published. No socket is involved anywhere in this
+// file — that property is the whole point of keeping libmircale pure.
+
+#include "mircale/session.h"
+#include "support.h"
+
+#include <optional>
+
+using mircale::Channel;
+using mircale::EventBus;
+using mircale::Session;
+using mircale::SessionConfig;
+
+namespace {
+
+/// A session wired to a bus, recording every event and every outbound line.
+struct Harness {
+    EventBus bus;
+    Session session;
+    std::vector<mircale::Event> events;
+    std::vector<std::string> sent;
+
+    explicit Harness(SessionConfig config = defaultConfig()) : session(bus, std::move(config)) {
+        bus.observe([this](const mircale::Event& event) { events.push_back(event); });
+        // Stands in for the transport, at the same priority the real one uses.
+        bus.observe(
+            [this](const mircale::Event& event) {
+                if (const auto* out = std::get_if<mircale::ev::RawOut>(&event)) {
+                    sent.push_back(serialize(out->message));
+                }
+            },
+            EventBus::kTransportPriority);
+    }
+
+    static SessionConfig defaultConfig() {
+        SessionConfig config;
+        config.nick = "mircale";
+        config.user = "mircale";
+        config.realName = "MircaleIRC";
+        return config;
+    }
+
+    void feed(std::string_view line) { session.onLine(line); }
+
+    /// Runs registration so a test can start from a connected session.
+    void registerNow(std::string_view nick = "mircale") {
+        session.onConnected();
+        feed(std::string(":irc.example.net 001 ") + std::string(nick) + " :Welcome");
+        feed(":irc.example.net 005 " + std::string(nick) +
+             " CHANTYPES=# PREFIX=(ov)@+ CHANMODES=eIbq,k,flj,CFLMPQScgimnprstz "
+             "NETWORK=Example :are supported by this server");
+        sent.clear();
+        events.clear();
+    }
+
+    template <typename T>
+    [[nodiscard]] const T* firstOf() const {
+        for (const mircale::Event& event : events) {
+            if (const T* found = std::get_if<T>(&event)) {
+                return found;
+            }
+        }
+        return nullptr;
+    }
+
+    template <typename T>
+    [[nodiscard]] std::size_t countOf() const {
+        std::size_t total = 0;
+        for (const mircale::Event& event : events) {
+            if (std::holds_alternative<T>(event)) {
+                ++total;
+            }
+        }
+        return total;
+    }
+
+    [[nodiscard]] const Channel* channel(std::string_view name) const {
+        return session.network().channel(name);
+    }
+};
+
+/// The member nicks of a channel, in display order.
+std::vector<std::string> nicksOf(const Channel& channel) {
+    std::vector<std::string> out;
+    for (const mircale::User& user : channel.users()) {
+        out.push_back(user.prefixes + user.nick);
+    }
+    return out;
+}
+
+}  // namespace
+
+// --- registration ---------------------------------------------------------
+
+TEST(registration_sends_nick_and_user) {
+    Harness h;
+    h.session.onConnected();
+    CHECK_EQ(h.sent, Params{"NICK mircale", "USER mircale 0 * :MircaleIRC"});
+    CHECK(!h.session.registered());
+}
+
+TEST(a_server_password_is_sent_first) {
+    SessionConfig config = Harness::defaultConfig();
+    config.password = "hunter2";
+    Harness h{config};
+    h.session.onConnected();
+    CHECK_EQ(h.sent.front(), "PASS hunter2");
+}
+
+TEST(welcome_marks_us_registered_and_confirms_the_nick) {
+    Harness h;
+    h.session.onConnected();
+    h.events.clear();
+    // The server may hand back a different nick than we asked for, and its
+    // answer is the authoritative one.
+    h.feed(":irc.example.net 001 mircale2 :Welcome to Example");
+
+    CHECK(h.session.registered());
+    CHECK_EQ(h.session.network().myNick(), "mircale2");
+    const auto* registered = h.firstOf<mircale::ev::Registered>();
+    CHECK(registered != nullptr);
+    if (registered != nullptr) {
+        CHECK_EQ(registered->nick, "mircale2");
+    }
+}
+
+TEST(a_taken_nick_is_retried_during_registration) {
+    SessionConfig config = Harness::defaultConfig();
+    config.alternativeNicks = {"mircale2", "mircale3"};
+    Harness h{config};
+    h.session.onConnected();
+    h.sent.clear();
+
+    h.feed(":irc.example.net 433 * mircale :Nickname is already in use");
+    CHECK_EQ(h.sent, Params{"NICK mircale2"});
+
+    h.sent.clear();
+    h.feed(":irc.example.net 433 * mircale2 :Nickname is already in use");
+    CHECK_EQ(h.sent, Params{"NICK mircale3"});
+
+    // Alternatives exhausted: fall back to appending an underscore rather
+    // than giving up on the connection.
+    h.sent.clear();
+    h.feed(":irc.example.net 433 * mircale3 :Nickname is already in use");
+    CHECK_EQ(h.sent, Params{"NICK mircale3_"});
+}
+
+TEST(a_taken_nick_after_registration_is_not_retried) {
+    // Once registered, 433 means a /nick failed. Retrying would rename the
+    // user behind their back.
+    Harness h;
+    h.registerNow();
+    h.feed(":irc.example.net 433 mircale taken :Nickname is already in use");
+    CHECK(h.sent.empty());
+}
+
+TEST(ping_is_answered_automatically) {
+    Harness h;
+    h.registerNow();
+    h.feed("PING :LAG12345");
+    CHECK_EQ(h.sent, Params{"PONG :LAG12345"});
+}
+
+TEST(isupport_is_applied_from_005) {
+    Harness h;
+    h.registerNow();
+    CHECK_EQ(h.session.network().isupport().networkName(), "Example");
+    CHECK_EQ(h.session.network().name(), "Example");
+    CHECK(h.session.network().isChannel("#linux"));
+    CHECK(!h.session.network().isChannel("&old"));
+}
+
+// --- channel membership ---------------------------------------------------
+
+TEST(joining_creates_the_channel_and_flags_it_as_ours) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+
+    const auto* joined = h.firstOf<mircale::ev::Joined>();
+    CHECK(joined != nullptr);
+    if (joined != nullptr) {
+        CHECK(joined->self);
+        CHECK_EQ(joined->channel, "#linux");
+    }
+    CHECK(h.channel("#linux") != nullptr);
+}
+
+TEST(someone_else_joining_is_added_to_the_member_list) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.events.clear();
+    h.feed(":alice!~a@host JOIN #linux");
+
+    const auto* joined = h.firstOf<mircale::ev::Joined>();
+    CHECK(joined != nullptr);
+    if (joined != nullptr) {
+        CHECK(!joined->self);
+    }
+    const Channel* channel = h.channel("#linux");
+    CHECK(channel != nullptr);
+    if (channel != nullptr) {
+        CHECK(channel->hasUser("alice", h.session.network().caseMapping()));
+    }
+}
+
+TEST(names_replies_populate_the_channel_with_status_prefixes) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 mircale = #linux :@alice +bob carol");
+    h.feed(":irc.example.net 353 mircale = #linux :dave");
+    h.events.clear();
+    h.feed(":irc.example.net 366 mircale #linux :End of /NAMES list.");
+
+    CHECK_EQ(h.countOf<mircale::ev::NamesComplete>(), std::size_t{1});
+    const Channel* channel = h.channel("#linux");
+    CHECK(channel != nullptr);
+    if (channel != nullptr) {
+        // Sorted by status, then by folded nick.
+        CHECK_EQ(nicksOf(*channel), Params{"@alice", "+bob", "carol", "dave"});
+    }
+}
+
+TEST(a_repeated_names_burst_replaces_rather_than_merges) {
+    // Otherwise a re-issued /names leaves members behind who have since left.
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 mircale = #linux :alice bob carol");
+    h.feed(":irc.example.net 366 mircale #linux :End");
+
+    h.feed(":irc.example.net 353 mircale = #linux :alice");
+    h.feed(":irc.example.net 366 mircale #linux :End");
+
+    const Channel* channel = h.channel("#linux");
+    CHECK(channel != nullptr);
+    if (channel != nullptr) {
+        CHECK_EQ(nicksOf(*channel), Params{"alice"});
+    }
+}
+
+TEST(parting_ourselves_drops_the_channel) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":mircale!~m@host PART #linux :bye");
+
+    const auto* parted = h.firstOf<mircale::ev::Parted>();
+    CHECK(parted != nullptr);
+    if (parted != nullptr) {
+        CHECK(parted->self);
+        CHECK_EQ(parted->reason, "bye");
+    }
+    CHECK(h.channel("#linux") == nullptr);
+}
+
+TEST(someone_else_parting_leaves_the_channel_in_place) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":alice!~a@host JOIN #linux");
+    h.feed(":alice!~a@host PART #linux");
+
+    const Channel* channel = h.channel("#linux");
+    CHECK(channel != nullptr);
+    if (channel != nullptr) {
+        CHECK(!channel->hasUser("alice", h.session.network().caseMapping()));
+        CHECK(channel->hasUser("mircale", h.session.network().caseMapping()));
+    }
+}
+
+TEST(being_kicked_drops_the_channel) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":op!~o@host KICK #linux mircale :spam");
+
+    const auto* kicked = h.firstOf<mircale::ev::Kicked>();
+    CHECK(kicked != nullptr);
+    if (kicked != nullptr) {
+        CHECK(kicked->self);
+        CHECK_EQ(kicked->who, "mircale");
+        CHECK_EQ(kicked->reason, "spam");
+    }
+    CHECK(h.channel("#linux") == nullptr);
+}
+
+TEST(quit_removes_the_user_from_every_shared_channel) {
+    // QUIT names no channel of its own, so the session has to work out which
+    // windows are affected.
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":mircale!~m@host JOIN #qt");
+    h.feed(":alice!~a@host JOIN #linux");
+    h.feed(":alice!~a@host JOIN #qt");
+    h.events.clear();
+
+    h.feed(":alice!~a@host QUIT :Ping timeout: 260 seconds");
+
+    const auto* quit = h.firstOf<mircale::ev::Quit>();
+    CHECK(quit != nullptr);
+    if (quit != nullptr) {
+        CHECK_EQ(quit->reason, "Ping timeout: 260 seconds");
+        CHECK_EQ(quit->channels, Params{"#linux", "#qt"});
+    }
+    CHECK(!h.channel("#linux")->hasUser("alice", h.session.network().caseMapping()));
+    CHECK(!h.channel("#qt")->hasUser("alice", h.session.network().caseMapping()));
+}
+
+TEST(a_nick_change_is_applied_across_channels) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":alice!~a@host JOIN #linux");
+    h.events.clear();
+
+    h.feed(":alice!~a@host NICK alicia");
+
+    const auto* changed = h.firstOf<mircale::ev::NickChanged>();
+    CHECK(changed != nullptr);
+    if (changed != nullptr) {
+        CHECK(!changed->self);
+        CHECK_EQ(changed->from, "alice");
+        CHECK_EQ(changed->to, "alicia");
+    }
+    const auto mapping = h.session.network().caseMapping();
+    CHECK(h.channel("#linux")->hasUser("alicia", mapping));
+    CHECK(!h.channel("#linux")->hasUser("alice", mapping));
+}
+
+TEST(our_own_nick_change_updates_the_session) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host NICK jonaz");
+
+    CHECK_EQ(h.session.network().myNick(), "jonaz");
+    const auto* changed = h.firstOf<mircale::ev::NickChanged>();
+    CHECK(changed != nullptr);
+    if (changed != nullptr) {
+        CHECK(changed->self);
+    }
+}
+
+TEST(bracket_nicks_are_matched_case_insensitively) {
+    // The payoff from CaseMapping: these are one user on an rfc1459 network.
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":Nick[Away]!~n@host JOIN #linux");
+
+    const auto mapping = h.session.network().caseMapping();
+    CHECK(h.channel("#linux")->hasUser("nick{away}", mapping));
+}
+
+// --- modes ----------------------------------------------------------------
+
+TEST(op_and_voice_move_prefixes_onto_users) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    // A real server always lists us in NAMES, and the burst replaces the
+    // member list wholesale, so the fixture has to include us too.
+    h.feed(":irc.example.net 353 mircale = #linux :alice bob carol mircale");
+    h.feed(":irc.example.net 366 mircale #linux :End");
+
+    h.feed(":op!~o@host MODE #linux +ov alice bob");
+    CHECK_EQ(nicksOf(*h.channel("#linux")), Params{"@alice", "+bob", "carol", "mircale"});
+
+    h.feed(":op!~o@host MODE #linux -o alice");
+    CHECK_EQ(nicksOf(*h.channel("#linux")), Params{"+bob", "alice", "carol", "mircale"});
+}
+
+TEST(parameterless_modes_do_not_consume_arguments) {
+    // The bug this guards: if +m were assumed to take a parameter, "alice"
+    // would be eaten and +o would be applied to the wrong nick or to nobody.
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 mircale = #linux :alice bob");
+    h.feed(":irc.example.net 366 mircale #linux :End");
+
+    h.feed(":op!~o@host MODE #linux +mo alice");
+    CHECK(h.channel("#linux")->findUser("alice", h.session.network().caseMapping())
+              ->hasPrefix('@'));
+}
+
+TEST(type_c_modes_consume_an_argument_only_when_set) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 mircale = #linux :alice");
+    h.feed(":irc.example.net 366 mircale #linux :End");
+
+    // +l takes "50"; -l takes nothing; +o must therefore still find "alice".
+    h.feed(":op!~o@host MODE #linux +l-l+o 50 alice");
+    CHECK(h.channel("#linux")->findUser("alice", h.session.network().caseMapping())
+              ->hasPrefix('@'));
+}
+
+TEST(a_truncated_mode_line_does_not_misassign_status) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 mircale = #linux :alice bob");
+    h.feed(":irc.example.net 366 mircale #linux :End");
+
+    // Two status modes, one argument. The second must be dropped, not applied
+    // to whatever happens to be next.
+    h.feed(":op!~o@host MODE #linux +oo alice");
+    const auto mapping = h.session.network().caseMapping();
+    CHECK(h.channel("#linux")->findUser("alice", mapping)->hasPrefix('@'));
+    CHECK(!h.channel("#linux")->findUser("bob", mapping)->hasPrefix('@'));
+}
+
+TEST(mode_changes_are_published_with_their_arguments) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.events.clear();
+    h.feed(":op!~o@host MODE #linux +ov alice bob");
+
+    const auto* modes = h.firstOf<mircale::ev::ModesChanged>();
+    CHECK(modes != nullptr);
+    if (modes != nullptr) {
+        CHECK_EQ(modes->target, "#linux");
+        CHECK_EQ(modes->modes, "+ov");
+        CHECK_EQ(modes->args, Params{"alice", "bob"});
+    }
+}
+
+// --- messages -------------------------------------------------------------
+
+TEST(channel_and_private_messages_are_told_apart) {
+    Harness h;
+    h.registerNow();
+    h.feed(":alice!~a@host PRIVMSG #linux :hello everyone");
+    h.feed(":alice!~a@host PRIVMSG mircale :hello you");
+
+    const auto* channelMsg = h.firstOf<mircale::ev::ChannelMessage>();
+    CHECK(channelMsg != nullptr);
+    if (channelMsg != nullptr) {
+        CHECK_EQ(channelMsg->channel, "#linux");
+        CHECK_EQ(channelMsg->text, "hello everyone");
+        CHECK(!channelMsg->action);
+    }
+
+    const auto* privateMsg = h.firstOf<mircale::ev::PrivateMessage>();
+    CHECK(privateMsg != nullptr);
+    if (privateMsg != nullptr) {
+        CHECK_EQ(privateMsg->text, "hello you");
+    }
+}
+
+TEST(ctcp_action_is_unwrapped) {
+    Harness h;
+    h.registerNow();
+    h.feed(":alice!~a@host PRIVMSG #linux :\001ACTION waves\001");
+
+    const auto* message = h.firstOf<mircale::ev::ChannelMessage>();
+    CHECK(message != nullptr);
+    if (message != nullptr) {
+        CHECK(message->action);
+        CHECK_EQ(message->text, "waves");
+    }
+}
+
+TEST(other_ctcp_payloads_are_left_wrapped_for_now) {
+    Harness h;
+    h.registerNow();
+    h.feed(":alice!~a@host PRIVMSG mircale :\001VERSION\001");
+
+    const auto* message = h.firstOf<mircale::ev::PrivateMessage>();
+    CHECK(message != nullptr);
+    if (message != nullptr) {
+        CHECK(!message->action);
+        CHECK_EQ(message->text, "\001VERSION\001");
+    }
+}
+
+TEST(notices_are_their_own_event) {
+    Harness h;
+    h.registerNow();
+    h.feed(":irc.example.net NOTICE mircale :*** Checking ident");
+
+    const auto* notice = h.firstOf<mircale::ev::NoticeMessage>();
+    CHECK(notice != nullptr);
+    if (notice != nullptr) {
+        CHECK_EQ(notice->text, "*** Checking ident");
+    }
+    CHECK_EQ(h.countOf<mircale::ev::PrivateMessage>(), std::size_t{0});
+}
+
+TEST(topics_arrive_both_as_numerics_and_as_commands) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    h.feed(":irc.example.net 332 mircale #linux :Welcome to #linux");
+    CHECK_EQ(h.channel("#linux")->topic(), "Welcome to #linux");
+
+    h.feed(":alice!~a@host TOPIC #linux :New topic");
+    CHECK_EQ(h.channel("#linux")->topic(), "New topic");
+
+    const auto* topic = h.firstOf<mircale::ev::TopicChanged>();
+    CHECK(topic != nullptr);
+}
+
+// --- outbound -------------------------------------------------------------
+
+TEST(outbound_helpers_produce_the_expected_wire_form) {
+    Harness h;
+    h.registerNow();
+
+    h.session.join("#linux");
+    h.session.privmsg("#linux", "hello");
+    h.session.action("#linux", "waves");
+    h.session.notice("alice", "psst");
+    h.session.part("#linux", "bye");
+    h.session.quit("later");
+
+    CHECK_EQ(h.sent, Params{
+                         "JOIN #linux",
+                         "PRIVMSG #linux :hello",
+                         "PRIVMSG #linux :\001ACTION waves\001",
+                         "NOTICE alice :psst",
+                         "PART #linux :bye",
+                         "QUIT :later",
+                     });
+}
+
+TEST(join_with_a_key_and_part_without_a_reason) {
+    Harness h;
+    h.registerNow();
+    h.session.join("#secret", "hunter2");
+    h.session.part("#secret");
+    CHECK_EQ(h.sent, Params{"JOIN #secret hunter2", "PART #secret"});
+}
+
+TEST(a_subscriber_ahead_of_the_transport_can_suppress_an_outgoing_message) {
+    // The F5 mechanism, exercised end to end: this is what /halt will do.
+    Harness h;
+    h.registerNow();
+    h.bus.subscribe(
+        [](const mircale::Event& event) {
+            const auto* out = std::get_if<mircale::ev::RawOut>(&event);
+            if (out != nullptr && out->message.command == "PRIVMSG") {
+                return mircale::Propagation::Halt;
+            }
+            return mircale::Propagation::Continue;
+        },
+        EventBus::kScriptPriority);
+
+    CHECK(!h.session.privmsg("#linux", "blocked"));
+    CHECK(h.session.join("#linux"));
+    CHECK_EQ(h.sent, Params{"JOIN #linux"});
+}
+
+TEST(disconnecting_clears_the_model) {
+    Harness h;
+    h.registerNow();
+    h.feed(":mircale!~m@host JOIN #linux");
+    CHECK(h.channel("#linux") != nullptr);
+
+    h.session.onDisconnected("connection reset");
+
+    CHECK(!h.session.registered());
+    CHECK(h.session.network().channels().empty());
+    const auto* disconnected = h.firstOf<mircale::ev::Disconnected>();
+    CHECK(disconnected != nullptr);
+    if (disconnected != nullptr) {
+        CHECK_EQ(disconnected->reason, "connection reset");
+    }
+}
+
+TEST(an_unparseable_line_is_surfaced_rather_than_dropped) {
+    Harness h;
+    h.registerNow();
+    h.feed("PR1VMSG #c :nonsense");
+
+    const auto* error = h.firstOf<mircale::ev::ServerError>();
+    CHECK(error != nullptr);
+    CHECK_EQ(h.countOf<mircale::ev::RawIn>(), std::size_t{0});
+}
+
+TEST(every_inbound_line_is_published_raw) {
+    Harness h;
+    h.registerNow();
+    h.feed(":alice!~a@host PRIVMSG #linux :hi");
+    CHECK_EQ(h.countOf<mircale::ev::RawIn>(), std::size_t{1});
+    CHECK_EQ(h.countOf<mircale::ev::ChannelMessage>(), std::size_t{1});
+}
+
+TEST(halting_a_raw_inbound_line_stops_interpretation) {
+    Harness h;
+    h.registerNow();
+    h.bus.subscribe(
+        [](const mircale::Event& event) {
+            return std::holds_alternative<mircale::ev::RawIn>(event)
+                       ? mircale::Propagation::Halt
+                       : mircale::Propagation::Continue;
+        },
+        EventBus::kScriptPriority);
+
+    h.feed(":alice!~a@host PRIVMSG #linux :hi");
+    CHECK_EQ(h.countOf<mircale::ev::ChannelMessage>(), std::size_t{0});
+}
+
+TEST(numerics_are_published_even_when_also_handled) {
+    Harness h;
+    h.session.onConnected();
+    h.events.clear();
+    h.feed(":irc.example.net 001 mircale :Welcome");
+
+    CHECK_EQ(h.countOf<mircale::ev::Registered>(), std::size_t{1});
+    const auto* numeric = h.firstOf<mircale::ev::Numeric>();
+    CHECK(numeric != nullptr);
+    if (numeric != nullptr) {
+        CHECK_EQ(numeric->code, 1);
+        CHECK_EQ(numeric->text, "Welcome");
+    }
+}

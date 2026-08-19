@@ -9,13 +9,14 @@ from scratch. The name is deliberately not mIRC's.
 
 ## Status
 
-**Phase F0 — protocol core.** The client does not exist yet. What exists is
-`libmircale`, the wire-format layer everything else will be built on.
+**Phase F1 — connection and session model.** There is no interface yet, but
+there is a working client: `mircale-cli` connects over TLS, registers, joins
+channels and tracks who is in them.
 
 | Phase | | |
 |---|---|---|
-| **F0** | Foundation and line parser | **current** |
-| F1 | Connection, session model, event bus | |
+| ~~F0~~ | Foundation and line parser | done |
+| **F1** | Connection, session model, event bus | **current** |
 | F2 | Text widget and window frame | |
 | F3 | Daily driver | |
 | F4 | DCC and CTCP → v0.1 | |
@@ -24,14 +25,26 @@ from scratch. The name is deliberately not mIRC's.
 
 ## Building
 
-Nothing but CMake and a C++20 compiler is needed at this phase — no Qt, no
-network, no vendored dependencies.
-
 ```sh
 cmake -S . -B build -DMIRCALE_WERROR=ON
 cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
+
+Qt 6 (`qt6-base-dev`) is needed for the transport and the CLI. The protocol
+core needs nothing but CMake and a C++20 compiler, and can be built alone
+with `-DMIRCALE_BUILD_QT=OFF` — which is also how the sanitizer CI job runs.
+
+## Trying it
+
+```sh
+build/apps/mircale-cli/mircale-cli irc.libera.chat -n yournick -c '#somechannel'
+```
+
+Type to talk, `/join`, `/part`, `/msg`, `/me`, `/names`, `/quit`. `--raw`
+shows the protocol in both directions, and `/raw <line>` puts one on the wire
+unmodified. This client stays in the tree after the GUI lands: it is the
+fastest way to see what the server actually said.
 
 ## Layout
 
@@ -39,6 +52,8 @@ ctest --test-dir build --output-on-failure
 libmircale/          protocol core — pure C++, no Qt, no I/O
   include/mircale/   public headers
   src/               implementation
+libmircale-net/      the transport — the only code that owns a socket
+apps/mircale-cli/    headless client
 tests/               unit tests and the small harness they run on
 ```
 
@@ -74,7 +89,32 @@ Malformed input is reported through `ParseResult::error`, never thrown and
 never silently dropped — a client that hides protocol errors is a client
 nobody can debug.
 
-Deliberate design notes worth knowing before you touch the parser:
+## The event bus
+
+Every event travels on one bus, inbound and outbound alike, and handlers run
+in priority order with the right to halt an event before it reaches the ones
+behind them.
+
+```
+server → transport → Session → [ bus ] → script → interface
+                       ↑                    ↓
+                       └──────── halt ──────┘
+```
+
+This is the single decision the rest of the project leans on. Because
+outbound messages are published too, the transport is an ordinary subscriber
+rather than a privileged destination — nothing has a private path to the
+socket. Placing the scripting engine at `kScriptPriority`, ahead of the
+transport, is therefore all it will take in F5 to let a script rewrite or
+suppress an outgoing command, which is what mIRC exposes as `/halt`.
+
+Wiring components straight to each other would be simpler today and would
+require rebuilding all of them later. `test_eventbus.cpp` and the last few
+cases in `test_session.cpp` pin the behaviour now so it cannot drift.
+
+## Design notes
+
+Worth knowing before you touch the parser:
 
 - **Runs of spaces between fields are tolerated.** The RFC allows exactly one.
   Real networks and real clients emit more, and rejecting those lines loses

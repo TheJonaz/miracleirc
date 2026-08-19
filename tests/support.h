@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "mircale/casemap.h"
+#include "mircale/isupport.h"
 #include "mircale/parser.h"
 #include "testing.h"
 
@@ -15,6 +17,21 @@ namespace testing {
 
 inline std::string display(mircale::ParseError error) {
     return std::string(mircale::describe(error));
+}
+
+inline std::string display(mircale::CaseMapping mapping) {
+    return std::string(mircale::caseMappingName(mapping));
+}
+
+inline std::string display(mircale::ChanModes::Kind kind) {
+    switch (kind) {
+        case mircale::ChanModes::Kind::List: return "List";
+        case mircale::ChanModes::Kind::Param: return "Param";
+        case mircale::ChanModes::Kind::ParamOnSet: return "ParamOnSet";
+        case mircale::ChanModes::Kind::Flag: return "Flag";
+        case mircale::ChanModes::Kind::Unknown: return "Unknown";
+    }
+    return "?";
 }
 
 inline std::string display(const mircale::Prefix& prefix) {

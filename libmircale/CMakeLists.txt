@@ -6,8 +6,14 @@
 # needs a socket or a widget lives in a layer above this one.
 
 add_library(mircale
+    src/casemap.cpp
+    src/eventbus.cpp
+    src/events.cpp
+    src/isupport.cpp
     src/message.cpp
+    src/network.cpp
     src/parser.cpp
+    src/session.cpp
     src/tags.cpp)
 
 add_library(Mircale::core ALIAS mircale)

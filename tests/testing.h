@@ -92,10 +92,18 @@ std::string display(const std::vector<T>& values) {
         }                                                             \
     } while (false)
 
+// Both operands are captured BY VALUE, not by reference. Binding a reference
+// here is the natural-looking choice and it is wrong: an argument such as
+// `parse(line).params` or `runAt(parseFormatting(s), 0).style` names a member
+// of a temporary that dies at the end of the initialising statement, leaving
+// the reference dangling before the comparison runs. Copying takes the value
+// while the temporary is still alive. It cost three separate rounds of
+// use-after-free — two of which only the sanitizer build caught — before it
+// was fixed here rather than at each call site.
 #define CHECK_EQ(actual, ...)                                         \
     do {                                                              \
-        const auto& actual_ = (actual);                               \
-        const auto& expected_ = (__VA_ARGS__);                        \
+        const auto actual_ = (actual);                                \
+        const auto expected_ = (__VA_ARGS__);                         \
         if (!(actual_ == expected_)) {                                \
             ::testing::reportFailure(                                 \
                 __FILE__, __LINE__,                                   \

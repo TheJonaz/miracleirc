@@ -10,6 +10,7 @@
 
 #include "mircale/casemap.h"
 #include "mircale/isupport.h"
+#include "mircale/linkify.h"
 #include "mircale/parser.h"
 #include "testing.h"
 
@@ -30,6 +31,16 @@ inline std::string display(mircale::ChanModes::Kind kind) {
         case mircale::ChanModes::Kind::ParamOnSet: return "ParamOnSet";
         case mircale::ChanModes::Kind::Flag: return "Flag";
         case mircale::ChanModes::Kind::Unknown: return "Unknown";
+    }
+    return "?";
+}
+
+inline std::string display(mircale::LinkKind kind) {
+    switch (kind) {
+        case mircale::LinkKind::Url: return "Url";
+        case mircale::LinkKind::Channel: return "Channel";
+        case mircale::LinkKind::Email: return "Email";
+        case mircale::LinkKind::Nick: return "Nick";
     }
     return "?";
 }

@@ -9,15 +9,16 @@ from scratch. The name is deliberately not mIRC's.
 
 ## Status
 
-**Phase F1 — connection and session model.** There is no interface yet, but
-there is a working client: `mircale-cli` connects over TLS, registers, joins
-channels and tracks who is in them.
+**Phase F2 — the interface.** There is a real client now: MDI windows, a
+scrollback view that renders the full mIRC colour palette, a nick list, a
+window tree, and an edit box with history, tab completion and the Ctrl+B/K/U
+formatting shortcuts.
 
 | Phase | | |
 |---|---|---|
 | ~~F0~~ | Foundation and line parser | done |
-| **F1** | Connection, session model, event bus | **current** |
-| F2 | Text widget and window frame | |
+| ~~F1~~ | Connection, session model, event bus | done |
+| **F2** | Text widget and window frame | **current** |
 | F3 | Daily driver | |
 | F4 | DCC and CTCP → v0.1 | |
 | F5 | The mSL scripting engine | |
@@ -31,20 +32,26 @@ cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 
-Qt 6 (`qt6-base-dev`) is needed for the transport and the CLI. The protocol
-core needs nothing but CMake and a C++20 compiler, and can be built alone
-with `-DMIRCALE_BUILD_QT=OFF` — which is also how the sanitizer CI job runs.
+Qt 6 (`qt6-base-dev`) is needed for the transport and the applications. The
+protocol core needs nothing but CMake and a C++20 compiler, and can be built
+alone with `-DMIRCALE_BUILD_QT=OFF` — which is also how the sanitizer CI job
+runs.
 
 ## Trying it
 
 ```sh
-build/apps/mircale-cli/mircale-cli irc.libera.chat -n yournick -c '#somechannel'
+build/apps/mircale/mircale irc.libera.chat -n yournick -c '#somechannel'
 ```
 
-Type to talk, `/join`, `/part`, `/msg`, `/me`, `/names`, `/quit`. `--raw`
-shows the protocol in both directions, and `/raw <line>` puts one on the wire
-unmodified. This client stays in the tree after the GUI lands: it is the
-fastest way to see what the server actually said.
+There is also a headless client, which stays in the tree permanently because
+it is the fastest way to see what the server actually said:
+
+```sh
+build/apps/mircale-cli/mircale-cli irc.libera.chat -n yournick --raw
+```
+
+Both take `/join`, `/part`, `/msg`, `/me`, `/nick`, `/topic`, `/names`,
+`/query`, `/whois`, `/clear`, `/close`, `/quit` and `/raw <line>`.
 
 ## Layout
 
@@ -53,9 +60,31 @@ libmircale/          protocol core — pure C++, no Qt, no I/O
   include/mircale/   public headers
   src/               implementation
 libmircale-net/      the transport — the only code that owns a socket
+libmircale-gui/      widgets: chat view, nick list, edit box, main window
+apps/mircale/        the client
 apps/mircale-cli/    headless client
 tests/               unit tests and the small harness they run on
 ```
+
+## The chat view
+
+`ChatView` is written rather than assembled from `QTextEdit`, because a chat
+window is not a document: lines only ever arrive at the end, the oldest are
+discarded, and every line can carry its own colours per character. QTextEdit
+keeps a full document model and re-lays it out on change — the wrong shape and
+the wrong cost, so a busy channel would spend its time in the widget rather
+than in the client.
+
+Only the lines intersecting the viewport are laid out and painted, so painting
+cost tracks window height rather than scrollback depth. Heights are cached per
+line and computed once on arrival.
+
+**The known limit**, stated rather than hidden: a width change invalidates
+every cached height and costs one layout pass over the whole scrollback. At
+the default 5000-line limit that is a few tens of milliseconds and
+unnoticeable while dragging a window edge. It is linear, so a scrollback of
+hundreds of thousands would need a chunked height index — deliberately not
+built, because it is real complexity for a case nobody has asked for yet.
 
 ### The one rule about libmircale
 

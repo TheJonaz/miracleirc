@@ -2,7 +2,9 @@ add_executable(mircale_tests
     testing.cpp
     test_casemap.cpp
     test_eventbus.cpp
+    test_format.cpp
     test_isupport.cpp
+    test_linkify.cpp
     test_malformed.cpp
     test_parser.cpp
     test_serialize.cpp

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <QString>
+#include <QWidget>
+
+#include "mircale/gui/chatview.h"
+#include "mircale/gui/inputbox.h"
+#include "mircale/gui/nicklistview.h"
+#include "mircale/gui/theme.h"
+
+class QLabel;
+class QSplitter;
+
+namespace mircale::gui {
+
+/// What a window is showing, which decides what it contains and how input is
+/// routed.
+enum class WindowKind {
+    Status,   ///< The server window: numerics, notices, everything unrouted.
+    Channel,  ///< Has a topic and a member list.
+    Query,    ///< One-to-one.
+};
+
+/// One MDI child: the scrollback, an edit box, and for channels a topic bar
+/// and member list.
+class ChatWindow : public QWidget {
+    Q_OBJECT
+
+public:
+    ChatWindow(WindowKind kind, QString target, QWidget* parent = nullptr);
+
+    [[nodiscard]] WindowKind kind() const noexcept { return kind_; }
+    [[nodiscard]] const QString& target() const noexcept { return target_; }
+
+    [[nodiscard]] ChatView* chatView() const noexcept { return chatView_; }
+    [[nodiscard]] NickListView* nickList() const noexcept { return nickList_; }
+
+    void setTheme(const Theme& theme);
+    void appendLine(ChatLine line);
+
+    void setTopic(const QString& topic);
+    void setUsers(const std::vector<User>& users, const PrefixMap& prefixes);
+
+    /// Marks the window as having unread traffic, for the tree and title bar.
+    void setUnread(bool unread, bool highlight = false);
+    [[nodiscard]] bool hasUnread() const noexcept { return unread_; }
+    [[nodiscard]] bool hasHighlight() const noexcept { return highlight_; }
+
+    void focusInput();
+
+signals:
+    void inputSubmitted(const QString& target, const QString& text);
+    void linkActivated(const QString& url);
+    void queryRequested(const QString& nick);
+    void whoisRequested(const QString& nick);
+    void activityChanged();
+
+private:
+    WindowKind kind_;
+    QString target_;
+
+    QLabel* topicLabel_ = nullptr;
+    ChatView* chatView_ = nullptr;
+    NickListView* nickList_ = nullptr;
+    InputBox* input_ = nullptr;
+    QSplitter* splitter_ = nullptr;
+
+    bool unread_ = false;
+    bool highlight_ = false;
+};
+
+}  // namespace mircale::gui

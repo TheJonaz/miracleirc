@@ -9,9 +9,12 @@ add_library(mircale
     src/casemap.cpp
     src/eventbus.cpp
     src/events.cpp
+    src/format.cpp
     src/isupport.cpp
+    src/linkify.cpp
     src/message.cpp
     src/network.cpp
+    src/palette.cpp
     src/parser.cpp
     src/session.cpp
     src/tags.cpp)

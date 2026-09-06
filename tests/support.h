@@ -2,50 +2,50 @@
 
 #pragma once
 
-// Glue between the generic harness in testing.h and libmircale's own types,
+// Glue between the generic harness in testing.h and libmiracle's own types,
 // so that CHECK_EQ can print a ParseError or a Prefix when a case fails.
 
 #include <string>
 #include <vector>
 
-#include "mircale/casemap.h"
-#include "mircale/isupport.h"
-#include "mircale/linkify.h"
-#include "mircale/parser.h"
+#include "miracle/casemap.h"
+#include "miracle/isupport.h"
+#include "miracle/linkify.h"
+#include "miracle/parser.h"
 #include "testing.h"
 
 namespace testing {
 
-inline std::string display(mircale::ParseError error) {
-    return std::string(mircale::describe(error));
+inline std::string display(miracle::ParseError error) {
+    return std::string(miracle::describe(error));
 }
 
-inline std::string display(mircale::CaseMapping mapping) {
-    return std::string(mircale::caseMappingName(mapping));
+inline std::string display(miracle::CaseMapping mapping) {
+    return std::string(miracle::caseMappingName(mapping));
 }
 
-inline std::string display(mircale::ChanModes::Kind kind) {
+inline std::string display(miracle::ChanModes::Kind kind) {
     switch (kind) {
-        case mircale::ChanModes::Kind::List: return "List";
-        case mircale::ChanModes::Kind::Param: return "Param";
-        case mircale::ChanModes::Kind::ParamOnSet: return "ParamOnSet";
-        case mircale::ChanModes::Kind::Flag: return "Flag";
-        case mircale::ChanModes::Kind::Unknown: return "Unknown";
+        case miracle::ChanModes::Kind::List: return "List";
+        case miracle::ChanModes::Kind::Param: return "Param";
+        case miracle::ChanModes::Kind::ParamOnSet: return "ParamOnSet";
+        case miracle::ChanModes::Kind::Flag: return "Flag";
+        case miracle::ChanModes::Kind::Unknown: return "Unknown";
     }
     return "?";
 }
 
-inline std::string display(mircale::LinkKind kind) {
+inline std::string display(miracle::LinkKind kind) {
     switch (kind) {
-        case mircale::LinkKind::Url: return "Url";
-        case mircale::LinkKind::Channel: return "Channel";
-        case mircale::LinkKind::Email: return "Email";
-        case mircale::LinkKind::Nick: return "Nick";
+        case miracle::LinkKind::Url: return "Url";
+        case miracle::LinkKind::Channel: return "Channel";
+        case miracle::LinkKind::Email: return "Email";
+        case miracle::LinkKind::Nick: return "Nick";
     }
     return "?";
 }
 
-inline std::string display(const mircale::Prefix& prefix) {
+inline std::string display(const miracle::Prefix& prefix) {
     return prefix.empty() ? "<none>" : '"' + prefix.str() + '"';
 }
 
@@ -60,9 +60,9 @@ using Params = std::vector<std::string>;
 /// borrows from it. `mustParse(line).tags.value(k)` hands back a string_view
 /// into a temporary that dies at the end of the statement — CHECK_EQ then
 /// reads freed memory. Use tagValue() for that case.
-inline mircale::Message mustParse(std::string_view line) {
-    mircale::ParseResult result = mircale::parse(line);
-    CHECK_EQ(result.error, mircale::ParseError::None);
+inline miracle::Message mustParse(std::string_view line) {
+    miracle::ParseResult result = miracle::parse(line);
+    CHECK_EQ(result.error, miracle::ParseError::None);
     return result.message;
 }
 

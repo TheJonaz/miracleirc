@@ -3,12 +3,12 @@
 // Case folding. Small surface, but every nick and channel comparison in the
 // client goes through it, so the network-specific rules are pinned here.
 
-#include "mircale/casemap.h"
+#include "miracle/casemap.h"
 #include "support.h"
 
-using mircale::CaseMapping;
-using mircale::fold;
-using mircale::iequals;
+using miracle::CaseMapping;
+using miracle::fold;
+using miracle::iequals;
 
 TEST(ascii_folds_only_letters) {
     CHECK_EQ(fold("ABC[]\\~", CaseMapping::Ascii), "abc[]\\~");
@@ -32,7 +32,7 @@ TEST(the_bracket_nicks_are_the_same_person_under_rfc1459) {
 }
 
 TEST(iequals_matches_fold_on_both_sides) {
-    CHECK(iequals("MiRcAlE", "mircale", CaseMapping::Ascii));
+    CHECK(iequals("MiRaClE", "miracle", CaseMapping::Ascii));
     CHECK(iequals("#Linux", "#linux", CaseMapping::Rfc1459));
     CHECK(!iequals("alice", "bob", CaseMapping::Rfc1459));
     CHECK(!iequals("alice", "alice2", CaseMapping::Rfc1459));
@@ -40,15 +40,15 @@ TEST(iequals_matches_fold_on_both_sides) {
 }
 
 TEST(mapping_names_round_trip) {
-    CHECK_EQ(mircale::caseMappingFromName("ascii"), CaseMapping::Ascii);
-    CHECK_EQ(mircale::caseMappingFromName("rfc1459"), CaseMapping::Rfc1459);
-    CHECK_EQ(mircale::caseMappingFromName("rfc1459-strict"), CaseMapping::StrictRfc1459);
+    CHECK_EQ(miracle::caseMappingFromName("ascii"), CaseMapping::Ascii);
+    CHECK_EQ(miracle::caseMappingFromName("rfc1459"), CaseMapping::Rfc1459);
+    CHECK_EQ(miracle::caseMappingFromName("rfc1459-strict"), CaseMapping::StrictRfc1459);
 
     // Anything unrecognised must fall back to the protocol default rather
     // than to ascii, which would silently split bracket nicks.
-    CHECK_EQ(mircale::caseMappingFromName("something-new"), CaseMapping::Rfc1459);
-    CHECK_EQ(mircale::caseMappingFromName(""), CaseMapping::Rfc1459);
+    CHECK_EQ(miracle::caseMappingFromName("something-new"), CaseMapping::Rfc1459);
+    CHECK_EQ(miracle::caseMappingFromName(""), CaseMapping::Rfc1459);
 
-    CHECK_EQ(mircale::caseMappingName(CaseMapping::Ascii), "ascii");
-    CHECK_EQ(mircale::caseMappingName(CaseMapping::StrictRfc1459), "rfc1459-strict");
+    CHECK_EQ(miracle::caseMappingName(CaseMapping::Ascii), "ascii");
+    CHECK_EQ(miracle::caseMappingName(CaseMapping::StrictRfc1459), "rfc1459-strict");
 }

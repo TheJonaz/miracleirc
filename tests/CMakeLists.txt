@@ -1,4 +1,4 @@
-add_executable(mircale_tests
+add_executable(miracle_tests
     testing.cpp
     test_casemap.cpp
     test_eventbus.cpp
@@ -11,7 +11,7 @@ add_executable(mircale_tests
     test_session.cpp
     test_tags.cpp)
 
-target_include_directories(mircale_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mircale_tests PRIVATE mircale mircale_warnings)
+target_include_directories(miracle_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(miracle_tests PRIVATE miracle miracle_warnings)
 
-add_test(NAME mircale_tests COMMAND mircale_tests)
+add_test(NAME miracle_tests COMMAND miracle_tests)

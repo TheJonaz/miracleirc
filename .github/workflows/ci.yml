@@ -29,7 +29,7 @@ jobs:
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-          -DMIRCALE_WERROR=ON
+          -DMIRACLE_WERROR=ON
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
@@ -46,13 +46,13 @@ jobs:
       # them, so address and UB sanitizers are the cheapest guard against the
       # class of bug that would otherwise surface as a rare crash on live
       # traffic. Qt is excluded here: the sanitizers are aimed at our own
-      # code, and libmircale is where all of it that matters lives.
+      # code, and libmiracle is where all of it that matters lives.
       - name: Configure with ASan and UBSan
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Debug
-          -DMIRCALE_WERROR=ON
-          -DMIRCALE_BUILD_QT=OFF
+          -DMIRACLE_WERROR=ON
+          -DMIRACLE_BUILD_QT=OFF
           -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
 
       - name: Build
@@ -67,5 +67,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check formatting
         run: |
-          find libmircale libmircale-net apps tests -name '*.cpp' -o -name '*.h' \
+          find libmiracle libmiracle-net apps tests -name '*.cpp' -o -name '*.h' \
             | xargs clang-format --dry-run --Werror

@@ -4,7 +4,7 @@
 
 #include "support.h"
 
-using mircale::parse;
+using miracle::parse;
 
 TEST(ping_with_trailing_only) {
     const auto msg = mustParse("PING :LAG1467893222");
@@ -25,13 +25,13 @@ TEST(privmsg_to_channel) {
 
 TEST(welcome_numeric) {
     const auto msg = mustParse(
-        ":tolkien.freenode.net 001 mircale "
-        ":Welcome to the freenode Internet Relay Chat Network mircale");
+        ":tolkien.freenode.net 001 miracle "
+        ":Welcome to the freenode Internet Relay Chat Network miracle");
     CHECK(msg.prefix.isServer());
     CHECK_EQ(msg.prefix.nick, "tolkien.freenode.net");
     CHECK(msg.isNumeric());
     CHECK_EQ(msg.numeric(), 1);
-    CHECK_EQ(msg.param(0), "mircale");
+    CHECK_EQ(msg.param(0), "miracle");
 }
 
 TEST(names_reply_353) {
@@ -42,7 +42,7 @@ TEST(names_reply_353) {
 
 TEST(isupport_005) {
     const auto msg = mustParse(
-        ":irc.libera.chat 005 mircale CHANTYPES=# EXCEPTS INVEX "
+        ":irc.libera.chat 005 miracle CHANTYPES=# EXCEPTS INVEX "
         "CHANMODES=eIbq,k,flj,CFLMPQScgimnprstz PREFIX=(ov)@+ "
         ":are supported by this server");
     CHECK_EQ(msg.numeric(), 5);
@@ -53,9 +53,9 @@ TEST(isupport_005) {
 }
 
 TEST(join_has_no_trailing) {
-    const auto msg = mustParse(":jonaz!~jonaz@1.2.3.4 JOIN #mircale");
+    const auto msg = mustParse(":jonaz!~jonaz@1.2.3.4 JOIN #miracle");
     CHECK_EQ(msg.command, "JOIN");
-    CHECK_EQ(msg.params, Params{"#mircale"});
+    CHECK_EQ(msg.params, Params{"#miracle"});
 }
 
 TEST(quit_with_reason) {
@@ -75,12 +75,12 @@ TEST(cap_ls) {
 }
 
 TEST(registration_lines_have_no_prefix) {
-    const auto nick = mustParse("NICK mircale");
+    const auto nick = mustParse("NICK miracle");
     CHECK(!nick.hasPrefix());
-    CHECK_EQ(nick.params, Params{"mircale"});
+    CHECK_EQ(nick.params, Params{"miracle"});
 
-    const auto user = mustParse("USER mircale 0 * :Mircale IRC");
-    CHECK_EQ(user.params, Params{"mircale", "0", "*", "Mircale IRC"});
+    const auto user = mustParse("USER miracle 0 * :Miracle IRC");
+    CHECK_EQ(user.params, Params{"miracle", "0", "*", "Miracle IRC"});
 }
 
 TEST(command_with_no_params) {

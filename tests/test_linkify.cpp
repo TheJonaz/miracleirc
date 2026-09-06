@@ -5,7 +5,7 @@
 // which of two readings of the same bytes wins. Getting those wrong is not a
 // crash, it is a client that quietly opens the wrong thing when clicked.
 
-#include "mircale/linkify.h"
+#include "miracle/linkify.h"
 #include "support.h"
 
 #include <cstddef>
@@ -13,9 +13,9 @@
 #include <string_view>
 #include <vector>
 
-using mircale::detectLinks;
-using mircale::Link;
-using mircale::LinkKind;
+using miracle::detectLinks;
+using miracle::Link;
+using miracle::LinkKind;
 
 namespace {
 

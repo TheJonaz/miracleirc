@@ -5,17 +5,17 @@
 
 #include "support.h"
 
-using mircale::Message;
-using mircale::parse;
-using mircale::serialize;
+using miracle::Message;
+using miracle::parse;
+using miracle::serialize;
 
 namespace {
 
 /// Parses then re-serialises, which must reproduce the input byte for byte
 /// for any line already in canonical form.
 void expectRoundTrip(std::string_view line) {
-    const mircale::ParseResult result = parse(line);
-    CHECK_EQ(result.error, mircale::ParseError::None);
+    const miracle::ParseResult result = parse(line);
+    CHECK_EQ(result.error, miracle::ParseError::None);
     CHECK_EQ(serialize(result.message), std::string(line));
 }
 
@@ -23,10 +23,10 @@ void expectRoundTrip(std::string_view line) {
 
 TEST(round_trips_canonical_lines) {
     expectRoundTrip("PING :LAG1467893222");
-    expectRoundTrip("NICK mircale");
-    expectRoundTrip("USER mircale 0 * :Mircale IRC");
+    expectRoundTrip("NICK miracle");
+    expectRoundTrip("USER miracle 0 * :Miracle IRC");
     expectRoundTrip(":jonaz!~jonaz@host.example PRIVMSG #linux :hello world");
-    expectRoundTrip(":jonaz!~jonaz@host.example JOIN #mircale");
+    expectRoundTrip(":jonaz!~jonaz@host.example JOIN #miracle");
     expectRoundTrip(":irc.libera.chat 353 mynick = #linux :mynick @op +voiced");
     expectRoundTrip(":op!u@h MODE #chan +ooo alice bob carol");
     expectRoundTrip(":irc.libera.chat CAP * LS :multi-prefix sasl");
@@ -90,8 +90,8 @@ TEST(escapes_tag_values_on_the_way_out) {
 
 TEST(tag_escaping_survives_a_full_round_trip) {
     const std::string original = "@k=semi\\:space\\sslash\\\\end PRIVMSG #c :hi";
-    const mircale::ParseResult first = parse(original);
-    CHECK_EQ(first.error, mircale::ParseError::None);
+    const miracle::ParseResult first = parse(original);
+    CHECK_EQ(first.error, miracle::ParseError::None);
     CHECK_EQ(first.message.tags.value("k"), "semi;space slash\\end");
     CHECK_EQ(serialize(first.message), original);
 }

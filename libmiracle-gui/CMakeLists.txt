@@ -1,0 +1,29 @@
+# libmiracle-gui — the interface.
+#
+# Headers carrying Q_OBJECT are listed as sources because they live under
+# include/ rather than beside their .cpp, and AUTOMOC only finds headers that
+# are either listed here or sit next to a source of the same base name.
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+
+qt_add_library(miracle-gui STATIC
+    src/chatview.cpp
+    src/chatwindow.cpp
+    src/inputbox.cpp
+    src/mainwindow.cpp
+    src/nicklistview.cpp
+    src/theme.cpp
+    include/miracle/gui/chatview.h
+    include/miracle/gui/chatwindow.h
+    include/miracle/gui/inputbox.h
+    include/miracle/gui/mainwindow.h
+    include/miracle/gui/nicklistview.h)
+
+add_library(Miracle::gui ALIAS miracle-gui)
+
+target_include_directories(miracle-gui PUBLIC include)
+target_link_libraries(miracle-gui
+    PUBLIC miracle miracle-net Qt6::Core Qt6::Gui Qt6::Widgets
+    PRIVATE miracle_qt_warnings)
+
+set_target_properties(miracle-gui PROPERTIES AUTOMOC ON)

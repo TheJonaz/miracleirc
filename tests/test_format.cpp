@@ -7,21 +7,21 @@
 #include <string>
 #include <string_view>
 
-#include "mircale/format.h"
+#include "miracle/format.h"
 #include "support.h"
 
 namespace testing {
 
-inline std::string display(const mircale::Color& color) {
+inline std::string display(const miracle::Color& color) {
     switch (color.kind) {
-        case mircale::Color::Kind::Default: return "default";
-        case mircale::Color::Kind::Palette: return "palette:" + std::to_string(color.index);
-        case mircale::Color::Kind::Rgb: return "rgb:" + std::to_string(color.rgb);
+        case miracle::Color::Kind::Default: return "default";
+        case miracle::Color::Kind::Palette: return "palette:" + std::to_string(color.index);
+        case miracle::Color::Kind::Rgb: return "rgb:" + std::to_string(color.rgb);
     }
     return "?";
 }
 
-inline std::string display(const mircale::TextStyle& style) {
+inline std::string display(const miracle::TextStyle& style) {
     std::string out = "fg=" + display(style.foreground) + " bg=" + display(style.background);
     if (style.bold) {
         out += " bold";
@@ -63,37 +63,37 @@ const std::string kItalic = "\x1D";
 const std::string kStrike = "\x1E";
 const std::string kUnderline = "\x1F";
 
-mircale::TextStyle plain() {
-    return mircale::TextStyle{};
+miracle::TextStyle plain() {
+    return miracle::TextStyle{};
 }
 
-mircale::Color palette(int index) {
-    mircale::Color color;
-    color.kind = mircale::Color::Kind::Palette;
+miracle::Color palette(int index) {
+    miracle::Color color;
+    color.kind = miracle::Color::Kind::Palette;
     color.index = index;
     return color;
 }
 
-mircale::Color rgb(std::uint32_t value) {
-    mircale::Color color;
-    color.kind = mircale::Color::Kind::Rgb;
+miracle::Color rgb(std::uint32_t value) {
+    miracle::Color color;
+    color.kind = miracle::Color::Kind::Rgb;
     color.rgb = value;
     return color;
 }
 
-mircale::TextStyle coloured(mircale::Color foreground, mircale::Color background) {
-    mircale::TextStyle style;
+miracle::TextStyle coloured(miracle::Color foreground, miracle::Color background) {
+    miracle::TextStyle style;
     style.foreground = foreground;
     style.background = background;
     return style;
 }
 
 bool isControlCode(char c) noexcept {
-    return c == mircale::ctrl::kBold || c == mircale::ctrl::kColor ||
-           c == mircale::ctrl::kHexColor || c == mircale::ctrl::kReset ||
-           c == mircale::ctrl::kMonospace || c == mircale::ctrl::kReverse ||
-           c == mircale::ctrl::kItalic || c == mircale::ctrl::kStrikethrough ||
-           c == mircale::ctrl::kUnderline;
+    return c == miracle::ctrl::kBold || c == miracle::ctrl::kColor ||
+           c == miracle::ctrl::kHexColor || c == miracle::ctrl::kReset ||
+           c == miracle::ctrl::kMonospace || c == miracle::ctrl::kReverse ||
+           c == miracle::ctrl::kItalic || c == miracle::ctrl::kStrikethrough ||
+           c == miracle::ctrl::kUnderline;
 }
 
 /// runs[index], or a placeholder if it is not there.
@@ -101,8 +101,8 @@ bool isControlCode(char c) noexcept {
 /// A case that indexes straight into the vector takes the whole suite down
 /// with it the moment the parser stops producing the run it expected, and a
 /// crash reports nothing. This reports the missing run and carries on.
-const mircale::StyledRun& runAt(const mircale::FormattedText& formatted, std::size_t index) {
-    static const mircale::StyledRun kMissing;
+const miracle::StyledRun& runAt(const miracle::FormattedText& formatted, std::size_t index) {
+    static const miracle::StyledRun kMissing;
     if (index >= formatted.runs.size()) {
         CHECK(index < formatted.runs.size());
         return kMissing;
@@ -115,9 +115,9 @@ const mircale::StyledRun& runAt(const mircale::FormattedText& formatted, std::si
 /// This is checked on every parse in the suite rather than in one dedicated
 /// case, because a renderer that walks the runs and trusts them will read past
 /// the end of the text the moment one of these stops holding.
-void checkInvariants(const mircale::FormattedText& formatted) {
+void checkInvariants(const miracle::FormattedText& formatted) {
     std::size_t at = 0;
-    for (const mircale::StyledRun& run : formatted.runs) {
+    for (const miracle::StyledRun& run : formatted.runs) {
         CHECK_EQ(run.begin, at);
         CHECK(run.length > 0);
         at += run.length;
@@ -135,16 +135,16 @@ void checkInvariants(const mircale::FormattedText& formatted) {
 
 /// Parses and asserts the invariants, plus the documented equivalence between
 /// stripFormatting() and the text half of a parse.
-mircale::FormattedText parsed(std::string_view raw) {
-    mircale::FormattedText formatted = mircale::parseFormatting(raw);
+miracle::FormattedText parsed(std::string_view raw) {
+    miracle::FormattedText formatted = miracle::parseFormatting(raw);
     checkInvariants(formatted);
-    CHECK_EQ(mircale::stripFormatting(raw), formatted.text);
+    CHECK_EQ(miracle::stripFormatting(raw), formatted.text);
     return formatted;
 }
 
 /// Rendering to the wire and reading it back must be the identity.
-void checkRendersBack(const mircale::FormattedText& formatted) {
-    const mircale::FormattedText again = parsed(mircale::applyFormatting(formatted));
+void checkRendersBack(const miracle::FormattedText& formatted) {
+    const miracle::FormattedText again = parsed(miracle::applyFormatting(formatted));
     CHECK_EQ(again.text, formatted.text);
     CHECK_EQ(again.runs.size(), formatted.runs.size());
     if (again.runs.size() != formatted.runs.size()) {
@@ -163,10 +163,10 @@ void checkRoundTrip(std::string_view raw) {
 
 /// One run covering the whole of `text`, for the cases that are about what
 /// applyFormatting() emits rather than about what the parser accepts.
-mircale::FormattedText oneRun(std::string text, mircale::TextStyle style) {
-    mircale::FormattedText formatted;
+miracle::FormattedText oneRun(std::string text, miracle::TextStyle style) {
+    miracle::FormattedText formatted;
     formatted.text = std::move(text);
-    formatted.runs.push_back(mircale::StyledRun{0, formatted.text.size(), style});
+    formatted.runs.push_back(miracle::StyledRun{0, formatted.text.size(), style});
     return formatted;
 }
 
@@ -277,7 +277,7 @@ TEST(two_digit_foreground) {
     const auto formatted = parsed(kColor + "12text");
     CHECK_EQ(formatted.text, "text");
     CHECK_EQ(runAt(formatted, 0).style.foreground, palette(12));
-    CHECK_EQ(runAt(formatted, 0).style.background, mircale::Color{});
+    CHECK_EQ(runAt(formatted, 0).style.background, miracle::Color{});
 }
 
 TEST(one_digit_foreground_stops_at_the_first_non_digit) {
@@ -318,7 +318,7 @@ TEST(a_comma_with_no_digit_after_it_is_literal_text) {
     CHECK_EQ(formatted.text, ",text");
     CHECK_EQ(formatted.runs.size(), std::size_t{1});
     CHECK_EQ(runAt(formatted, 0).style.foreground, palette(4));
-    CHECK_EQ(runAt(formatted, 0).style.background, mircale::Color{});
+    CHECK_EQ(runAt(formatted, 0).style.background, miracle::Color{});
 }
 
 TEST(a_trailing_comma_is_literal_text) {
@@ -331,8 +331,8 @@ TEST(a_bare_colour_code_resets_both_colours) {
     const auto formatted = parsed(kColor + "04,08a" + kColor + "b");
     CHECK_EQ(formatted.text, "ab");
     CHECK_EQ(formatted.runs.size(), std::size_t{2});
-    CHECK_EQ(runAt(formatted, 1).style.foreground, mircale::Color{});
-    CHECK_EQ(runAt(formatted, 1).style.background, mircale::Color{});
+    CHECK_EQ(runAt(formatted, 1).style.foreground, miracle::Color{});
+    CHECK_EQ(runAt(formatted, 1).style.background, miracle::Color{});
 }
 
 TEST(a_bare_colour_code_leaves_the_flags_alone) {
@@ -347,22 +347,22 @@ TEST(a_bare_colour_code_leaves_the_flags_alone) {
 TEST(index_99_is_the_default_colour_not_a_palette_entry) {
     // kPaletteSize is 99, so palette index 99 is not addressable; treating it
     // as one would index off the end of the table.
-    CHECK(!mircale::isPaletteIndex(99));
+    CHECK(!miracle::isPaletteIndex(99));
     const auto formatted = parsed(kColor + "04a" + kColor + "99b");
     CHECK_EQ(formatted.runs.size(), std::size_t{2});
-    CHECK_EQ(runAt(formatted, 1).style.foreground, mircale::Color{});
-    CHECK(runAt(formatted, 1).style.foreground.kind == mircale::Color::Kind::Default);
+    CHECK_EQ(runAt(formatted, 1).style.foreground, miracle::Color{});
+    CHECK(runAt(formatted, 1).style.foreground.kind == miracle::Color::Kind::Default);
 }
 
 TEST(background_99_is_the_default_colour) {
     const auto formatted = parsed(kColor + "04,08a" + kColor + "04,99b");
     CHECK_EQ(formatted.runs.size(), std::size_t{2});
     CHECK_EQ(runAt(formatted, 1).style.foreground, palette(4));
-    CHECK_EQ(runAt(formatted, 1).style.background, mircale::Color{});
+    CHECK_EQ(runAt(formatted, 1).style.background, miracle::Color{});
 }
 
 TEST(index_98_is_the_last_addressable_entry) {
-    CHECK(mircale::isPaletteIndex(98));
+    CHECK(miracle::isPaletteIndex(98));
     const auto formatted = parsed(kColor + "98,00x");
     CHECK_EQ(runAt(formatted, 0).style.foreground, palette(98));
     CHECK_EQ(runAt(formatted, 0).style.background, palette(0));
@@ -390,7 +390,7 @@ TEST(hex_foreground) {
     const auto formatted = parsed(kHexColor + "FF8800text");
     CHECK_EQ(formatted.text, "text");
     CHECK_EQ(runAt(formatted, 0).style.foreground, rgb(0xFF8800));
-    CHECK_EQ(runAt(formatted, 0).style.background, mircale::Color{});
+    CHECK_EQ(runAt(formatted, 0).style.background, miracle::Color{});
 }
 
 TEST(hex_foreground_and_background) {
@@ -443,7 +443,7 @@ TEST(a_hex_background_needs_all_six_digits) {
     const auto formatted = parsed(kHexColor + "FF0000,ABC");
     CHECK_EQ(formatted.text, ",ABC");
     CHECK_EQ(runAt(formatted, 0).style.foreground, rgb(0xFF0000));
-    CHECK_EQ(runAt(formatted, 0).style.background, mircale::Color{});
+    CHECK_EQ(runAt(formatted, 0).style.background, miracle::Color{});
 }
 
 TEST(a_hex_background_comma_with_no_digits_is_literal) {
@@ -498,17 +498,17 @@ TEST(strip_formatting_removes_every_code) {
     const std::string raw = kColor + "04,08WARNING" + kReset + " " + kBold + kUnderline +
                             "read this" + kUnderline + kBold + " " + kHexColor +
                             "FF0000,00FF00now" + kColor;
-    CHECK_EQ(mircale::stripFormatting(raw), "WARNING read this now");
+    CHECK_EQ(miracle::stripFormatting(raw), "WARNING read this now");
 }
 
 TEST(strip_formatting_keeps_the_malformed_leftovers) {
     // Whatever the parser refuses to consume must survive stripping too, or
     // the two disagree about what the message said.
-    CHECK_EQ(mircale::stripFormatting(kColor + ",4"), ",4");
-    CHECK_EQ(mircale::stripFormatting(kColor + "4,x"), ",x");
-    CHECK_EQ(mircale::stripFormatting(kHexColor + "FF00"), "FF00");
-    CHECK_EQ(mircale::stripFormatting(kColor + "123"), "3");
-    CHECK_EQ(mircale::stripFormatting(""), "");
+    CHECK_EQ(miracle::stripFormatting(kColor + ",4"), ",4");
+    CHECK_EQ(miracle::stripFormatting(kColor + "4,x"), ",x");
+    CHECK_EQ(miracle::stripFormatting(kHexColor + "FF00"), "FF00");
+    CHECK_EQ(miracle::stripFormatting(kColor + "123"), "3");
+    CHECK_EQ(miracle::stripFormatting(""), "");
 }
 
 // --- realistic messages ----------------------------------------------------
@@ -550,15 +550,15 @@ TEST(realistic_rainbow_greeting) {
 // --- applyFormatting -------------------------------------------------------
 
 TEST(apply_formatting_without_runs_returns_the_text) {
-    mircale::FormattedText formatted;
+    miracle::FormattedText formatted;
     formatted.text = "no runs describe me";
-    CHECK_EQ(mircale::applyFormatting(formatted), formatted.text);
+    CHECK_EQ(miracle::applyFormatting(formatted), formatted.text);
     formatted.text.clear();
-    CHECK_EQ(mircale::applyFormatting(formatted), "");
+    CHECK_EQ(miracle::applyFormatting(formatted), "");
 }
 
 TEST(apply_formatting_of_plain_text_adds_nothing) {
-    CHECK_EQ(mircale::applyFormatting(parsed("just text")), "just text");
+    CHECK_EQ(miracle::applyFormatting(parsed("just text")), "just text");
 }
 
 TEST(round_trip_of_the_simple_cases) {
@@ -603,18 +603,18 @@ TEST(round_trip_of_a_colour_followed_by_digits) {
 TEST(round_trip_of_a_colour_followed_by_a_comma) {
     // The one shape that can be re-read as a background for the code just
     // written. Built by hand because the parser would otherwise eat it.
-    checkRendersBack(oneRun(",ABCDEF", coloured(rgb(0xFF0000), mircale::Color{})));
-    checkRendersBack(oneRun(",56", coloured(mircale::Color{}, rgb(0x00FF00))));
+    checkRendersBack(oneRun(",ABCDEF", coloured(rgb(0xFF0000), miracle::Color{})));
+    checkRendersBack(oneRun(",56", coloured(miracle::Color{}, rgb(0x00FF00))));
     checkRendersBack(oneRun(",56", coloured(palette(4), rgb(0x00FF00))));
     checkRendersBack(oneRun(",12", coloured(palette(4), palette(8))));
     checkRendersBack(oneRun(",12", plain()));
 }
 
 TEST(round_trip_of_every_colour_combination) {
-    const mircale::Color kinds[] = {mircale::Color{}, palette(7), rgb(0x123456)};
-    for (const mircale::Color& foreground : kinds) {
-        for (const mircale::Color& background : kinds) {
-            mircale::TextStyle style = coloured(foreground, background);
+    const miracle::Color kinds[] = {miracle::Color{}, palette(7), rgb(0x123456)};
+    for (const miracle::Color& foreground : kinds) {
+        for (const miracle::Color& background : kinds) {
+            miracle::TextStyle style = coloured(foreground, background);
             // Text that starts with a comma and carries both decimal and hex
             // digits, so every code the renderer might emit is stress tested.
             checkRendersBack(oneRun(",42,ABCDEF and text", style));

@@ -3,13 +3,13 @@
 // ISUPPORT. Everything here is a per-network fact that cannot be hardcoded —
 // getting PREFIX or CHANMODES wrong desynchronises mode handling silently.
 
-#include "mircale/isupport.h"
+#include "miracle/isupport.h"
 #include "support.h"
 
-using mircale::CaseMapping;
-using mircale::ChanModes;
-using mircale::ISupport;
-using mircale::PrefixMap;
+using miracle::CaseMapping;
+using miracle::ChanModes;
+using miracle::ISupport;
+using miracle::PrefixMap;
 
 namespace {
 
@@ -35,7 +35,7 @@ TEST(defaults_are_usable_before_any_005_arrives) {
 
 TEST(applies_a_real_libera_005) {
     const ISupport isupport = fromLine(
-        ":irc.libera.chat 005 mircale CHANTYPES=# "
+        ":irc.libera.chat 005 miracle CHANTYPES=# "
         "CHANMODES=eIbq,k,flj,CFLMPQScgimnprstz PREFIX=(ov)@+ NETWORK=Libera.Chat "
         "CASEMAPPING=rfc1459 NICKLEN=16 MODES=4 :are supported by this server");
 

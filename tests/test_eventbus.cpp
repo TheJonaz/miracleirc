@@ -4,16 +4,16 @@
 // scripting engine will hook into in F5, so it is pinned now rather than
 // discovered later.
 
-#include "mircale/eventbus.h"
+#include "miracle/eventbus.h"
 #include "support.h"
 
-using mircale::EventBus;
-using mircale::Propagation;
+using miracle::EventBus;
+using miracle::Propagation;
 
 namespace {
 
-mircale::Event someEvent() {
-    return mircale::ev::Connected{};
+miracle::Event someEvent() {
+    return miracle::ev::Connected{};
 }
 
 }  // namespace
@@ -22,8 +22,8 @@ TEST(delivers_to_every_subscriber) {
     EventBus bus;
     int a = 0;
     int b = 0;
-    bus.observe([&](const mircale::Event&) { ++a; });
-    bus.observe([&](const mircale::Event&) { ++b; });
+    bus.observe([&](const miracle::Event&) { ++a; });
+    bus.observe([&](const miracle::Event&) { ++b; });
 
     CHECK(bus.publish(someEvent()));
     CHECK_EQ(a, 1);
@@ -34,10 +34,10 @@ TEST(delivers_to_every_subscriber) {
 TEST(lower_priority_runs_first) {
     EventBus bus;
     std::vector<std::string> order;
-    bus.observe([&](const mircale::Event&) { order.emplace_back("transport"); },
+    bus.observe([&](const miracle::Event&) { order.emplace_back("transport"); },
                 EventBus::kTransportPriority);
-    bus.observe([&](const mircale::Event&) { order.emplace_back("default"); });
-    bus.observe([&](const mircale::Event&) { order.emplace_back("script"); },
+    bus.observe([&](const miracle::Event&) { order.emplace_back("default"); });
+    bus.observe([&](const miracle::Event&) { order.emplace_back("script"); },
                 EventBus::kScriptPriority);
 
     bus.publish(someEvent());
@@ -47,9 +47,9 @@ TEST(lower_priority_runs_first) {
 TEST(equal_priorities_keep_registration_order) {
     EventBus bus;
     std::vector<std::string> order;
-    bus.observe([&](const mircale::Event&) { order.emplace_back("first"); });
-    bus.observe([&](const mircale::Event&) { order.emplace_back("second"); });
-    bus.observe([&](const mircale::Event&) { order.emplace_back("third"); });
+    bus.observe([&](const miracle::Event&) { order.emplace_back("first"); });
+    bus.observe([&](const miracle::Event&) { order.emplace_back("second"); });
+    bus.observe([&](const miracle::Event&) { order.emplace_back("third"); });
 
     bus.publish(someEvent());
     CHECK_EQ(order, Params{"first", "second", "third"});
@@ -61,9 +61,9 @@ TEST(halting_stops_delivery_to_later_handlers) {
     EventBus bus;
     bool transportSaw = false;
 
-    bus.subscribe([&](const mircale::Event&) { return Propagation::Halt; },
+    bus.subscribe([&](const miracle::Event&) { return Propagation::Halt; },
                   EventBus::kScriptPriority);
-    bus.observe([&](const mircale::Event&) { transportSaw = true; },
+    bus.observe([&](const miracle::Event&) { transportSaw = true; },
                 EventBus::kTransportPriority);
 
     CHECK(!bus.publish(someEvent()));
@@ -75,7 +75,7 @@ TEST(publish_reports_whether_the_event_survived) {
     CHECK(bus.publish(someEvent()));  // no subscribers at all
 
     const EventBus::Token token =
-        bus.subscribe([](const mircale::Event&) { return Propagation::Halt; });
+        bus.subscribe([](const miracle::Event&) { return Propagation::Halt; });
     CHECK(!bus.publish(someEvent()));
 
     CHECK(bus.unsubscribe(token));
@@ -86,8 +86,8 @@ TEST(unsubscribe_removes_exactly_one_handler) {
     EventBus bus;
     int a = 0;
     int b = 0;
-    const EventBus::Token tokenA = bus.observe([&](const mircale::Event&) { ++a; });
-    bus.observe([&](const mircale::Event&) { ++b; });
+    const EventBus::Token tokenA = bus.observe([&](const miracle::Event&) { ++a; });
+    bus.observe([&](const miracle::Event&) { ++b; });
 
     CHECK(bus.unsubscribe(tokenA));
     CHECK(!bus.unsubscribe(tokenA));  // already gone
@@ -106,11 +106,11 @@ TEST(a_handler_may_unsubscribe_itself_mid_dispatch) {
     int calls = 0;
     int other = 0;
     EventBus::Token token = 0;
-    token = bus.observe([&](const mircale::Event&) {
+    token = bus.observe([&](const miracle::Event&) {
         ++calls;
         bus.unsubscribe(token);
     });
-    bus.observe([&](const mircale::Event&) { ++other; });
+    bus.observe([&](const miracle::Event&) { ++other; });
 
     bus.publish(someEvent());
     bus.publish(someEvent());
@@ -124,9 +124,9 @@ TEST(a_handler_may_unsubscribe_another_mid_dispatch) {
     EventBus bus;
     int victim = 0;
     EventBus::Token victimToken = 0;
-    victimToken = bus.observe([&](const mircale::Event&) { ++victim; },
+    victimToken = bus.observe([&](const miracle::Event&) { ++victim; },
                               EventBus::kTransportPriority);
-    bus.observe([&](const mircale::Event&) { bus.unsubscribe(victimToken); },
+    bus.observe([&](const miracle::Event&) { bus.unsubscribe(victimToken); },
                 EventBus::kScriptPriority);
 
     bus.publish(someEvent());
@@ -138,12 +138,12 @@ TEST(a_handler_subscribing_mid_dispatch_waits_for_the_next_event) {
     EventBus bus;
     int added = 0;
     bool done = false;
-    bus.observe([&](const mircale::Event&) {
+    bus.observe([&](const miracle::Event&) {
         if (done) {
             return;
         }
         done = true;
-        bus.observe([&](const mircale::Event&) { ++added; });
+        bus.observe([&](const miracle::Event&) { ++added; });
     });
 
     bus.publish(someEvent());
@@ -158,12 +158,12 @@ TEST(a_handler_may_publish_from_inside_a_handler) {
     int inner = 0;
     bool reentered = false;
 
-    bus.observe([&](const mircale::Event& event) {
-        if (std::holds_alternative<mircale::ev::Connected>(event)) {
+    bus.observe([&](const miracle::Event& event) {
+        if (std::holds_alternative<miracle::ev::Connected>(event)) {
             ++outer;
             if (!reentered) {
                 reentered = true;
-                bus.publish(mircale::ev::Disconnected{"nested"});
+                bus.publish(miracle::ev::Disconnected{"nested"});
             }
         } else {
             ++inner;
@@ -178,8 +178,8 @@ TEST(a_handler_may_publish_from_inside_a_handler) {
 TEST(observers_never_halt) {
     EventBus bus;
     bool later = false;
-    bus.observe([](const mircale::Event&) {}, EventBus::kScriptPriority);
-    bus.observe([&](const mircale::Event&) { later = true; },
+    bus.observe([](const miracle::Event&) {}, EventBus::kScriptPriority);
+    bus.observe([&](const miracle::Event&) { later = true; },
                 EventBus::kTransportPriority);
 
     CHECK(bus.publish(someEvent()));

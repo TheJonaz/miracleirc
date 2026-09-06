@@ -14,7 +14,7 @@ IncludeCategories:
     Priority: 1
   - Regex: '^<.*'
     Priority: 2
-  - Regex: '^"mircale/'
+  - Regex: '^"miracle/'
     Priority: 3
   - Regex: '.*'
     Priority: 4

@@ -1,4 +1,4 @@
-# MircaleIRC
+# MiracleIRC
 
 An mIRC-shaped IRC client for Linux — Qt6, C++20, clean-room.
 
@@ -27,27 +27,27 @@ formatting shortcuts.
 ## Building
 
 ```sh
-cmake -S . -B build -DMIRCALE_WERROR=ON
+cmake -S . -B build -DMIRACLE_WERROR=ON
 cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 
 Qt 6 (`qt6-base-dev`) is needed for the transport and the applications. The
 protocol core needs nothing but CMake and a C++20 compiler, and can be built
-alone with `-DMIRCALE_BUILD_QT=OFF` — which is also how the sanitizer CI job
+alone with `-DMIRACLE_BUILD_QT=OFF` — which is also how the sanitizer CI job
 runs.
 
 ## Trying it
 
 ```sh
-build/apps/mircale/mircale irc.libera.chat -n yournick -c '#somechannel'
+build/apps/miracle/miracle irc.libera.chat -n yournick -c '#somechannel'
 ```
 
 There is also a headless client, which stays in the tree permanently because
 it is the fastest way to see what the server actually said:
 
 ```sh
-build/apps/mircale-cli/mircale-cli irc.libera.chat -n yournick --raw
+build/apps/miracle-cli/miracle-cli irc.libera.chat -n yournick --raw
 ```
 
 Both take `/join`, `/part`, `/msg`, `/me`, `/nick`, `/topic`, `/names`,
@@ -56,13 +56,13 @@ Both take `/join`, `/part`, `/msg`, `/me`, `/nick`, `/topic`, `/names`,
 ## Layout
 
 ```
-libmircale/          protocol core — pure C++, no Qt, no I/O
-  include/mircale/   public headers
+libmiracle/          protocol core — pure C++, no Qt, no I/O
+  include/miracle/   public headers
   src/               implementation
-libmircale-net/      the transport — the only code that owns a socket
-libmircale-gui/      widgets: chat view, nick list, edit box, main window
-apps/mircale/        the client
-apps/mircale-cli/    headless client
+libmiracle-net/      the transport — the only code that owns a socket
+libmiracle-gui/      widgets: chat view, nick list, edit box, main window
+apps/miracle/        the client
+apps/miracle-cli/    headless client
 tests/               unit tests and the small harness they run on
 ```
 
@@ -86,26 +86,26 @@ unnoticeable while dragging a window edge. It is linear, so a scrollback of
 hundreds of thousands would need a chunked height index — deliberately not
 built, because it is real complexity for a case nobody has asked for yet.
 
-### The one rule about libmircale
+### The one rule about libmiracle
 
 **It never gains a dependency on Qt or on any I/O facility.** Data in, data
 out. This is what makes the entire IRC wire format testable without opening a
 socket or creating a widget, and it is the reason the test suite runs in
 milliseconds. Everything that needs a socket belongs in the layer above.
 
-## What libmircale does today
+## What libmiracle does today
 
 `parse()` turns a protocol line into a `Message`; `serialize()` turns it back.
 Between them they cover RFC 1459/2812 as extended by IRCv3 message tags:
 
 ```cpp
-#include "mircale/parser.h"
+#include "miracle/parser.h"
 
-const auto result = mircale::parse(
+const auto result = miracle::parse(
     "@time=2026-08-19T18:00:00.000Z :jonaz!~j@host PRIVMSG #linux :hello");
 
 if (result.ok()) {
-    const mircale::Message& msg = result.message;
+    const miracle::Message& msg = result.message;
     msg.command;                  // "PRIVMSG"
     msg.prefix.nick;              // "jonaz"
     msg.param(0);                 // "#linux"

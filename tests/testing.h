@@ -4,7 +4,7 @@
 
 // A deliberately small test harness.
 //
-// libmircale has no dependencies, and keeping the tests dependency-free too
+// libmiracle has no dependencies, and keeping the tests dependency-free too
 // means `cmake && make && ctest` works offline on a clean machine with nothing
 // but a compiler. The whole thing is under 100 lines; if the suite ever
 // outgrows it, the TEST/CHECK macros map onto Catch2 or GoogleTest with a

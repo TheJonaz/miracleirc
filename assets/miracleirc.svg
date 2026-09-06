@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+
+     The MiracleIRC mark, drawn from scratch.
+
+     A channel window seen as a shape: a rounded tile in the client's own
+     dark ground, a speech bubble whose tail points where a message arrives,
+     and inside it the hash that means "channel" everywhere in IRC. The
+     four-point spark at the corner is the only ornament, and it is what the
+     name is about.
+
+     Built on a 256-unit grid with a 16-unit safe margin, so the glyph keeps
+     its proportions from 256px down to 16px, where the spark and the tail
+     merge into the silhouette rather than turning to noise.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3550"/>
+      <stop offset="1" stop-color="#141a29"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f2f5ff"/>
+      <stop offset="1" stop-color="#c9d4f0"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe9a8"/>
+      <stop offset="1" stop-color="#ffb648"/>
+    </linearGradient>
+  </defs>
+
+  <!-- The tile. A squircle rather than a circle: this is a window. -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#tile)"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="none"
+        stroke="#4d5d85" stroke-width="2" stroke-opacity="0.65"/>
+
+  <!-- The bubble, with the tail cut from the same path so it reads as one
+       shape at small sizes instead of a rectangle with a dot beside it. -->
+  <path fill="url(#bubble)"
+        d="M70 64h112a24 24 0 0 1 24 24v64a24 24 0 0 1-24 24h-46l-34 30a5 5 0 0 1-8.3-3.8V176H70a24 24 0 0 1-24-24V88a24 24 0 0 1 24-24z"/>
+
+  <!-- The hash. Strokes rather than glyphs, so it is a drawing and not a
+       dependency on whatever font the renderer happens to find. -->
+  <g stroke="#1d2740" stroke-width="13" stroke-linecap="round">
+    <path d="M116 86 L102 154"/>
+    <path d="M156 86 L142 154"/>
+    <path d="M80 108 L172 108"/>
+    <path d="M74 134 L166 134"/>
+  </g>
+
+  <!-- The spark: four points, weighted along the diagonal so it looks struck
+       rather than stamped. -->
+  <path fill="url(#spark)"
+        d="M204 24c3.6 22.8 9.1 28.3 31.9 31.9-22.8 3.6-28.3 9.1-31.9 31.9-3.6-22.8-9.1-28.3-31.9-31.9 22.8-3.6 28.3-9.1 31.9-31.9z"/>
+  <circle cx="204" cy="55.9" r="5.6" fill="#fff6e0"/>
+</svg>

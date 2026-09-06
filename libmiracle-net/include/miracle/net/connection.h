@@ -3,16 +3,21 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QObject>
+#include <QSslCertificate>
+#include <QSslError>
 #include <QString>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 #include "miracle/eventbus.h"
 #include "miracle/session.h"
 
 class QSslSocket;
+class QTimer;
 
 namespace miracle::net {
 
@@ -42,6 +47,28 @@ public:
     /// exists because self-signed certificates are common on small networks
     /// and refusing them outright would make those networks unreachable.
     void setAllowInvalidCertificates(bool allow) { allowInvalidCertificates_ = allow; }
+    [[nodiscard]] bool allowInvalidCertificates() const { return allowInvalidCertificates_; }
+
+    /// Asked when the peer presents a certificate that does not validate.
+    /// Returning true continues the handshake.
+    ///
+    /// It is a callback rather than a signal because the answer has to come
+    /// back before the slot returns — the handshake is paused only for as
+    /// long as we are inside it. The transport therefore knows that someone
+    /// decides, without knowing that the decision is a dialog: with no
+    /// confirmation installed, as in the headless client, an unverifiable
+    /// certificate simply ends the connection.
+    using CertificateConfirmation = std::function<bool(
+        const QString& host, const QList<QSslError>& errors, const QSslCertificate& certificate)>;
+    void setCertificateConfirmation(CertificateConfirmation confirmation) {
+        confirmCertificate_ = std::move(confirmation);
+    }
+
+    /// How long a connection attempt may sit before it is abandoned. The
+    /// whole attempt is covered, TLS handshake included, because a peer that
+    /// completes the TCP connection and then stalls is the same dead end to
+    /// the user as one that never answers.
+    static constexpr int kConnectTimeoutMs = 20000;
 
 signals:
     /// Transport-level diagnostics — TLS errors, socket failures. Protocol
@@ -53,6 +80,11 @@ private:
     void onDisconnected();
     void onReadyRead();
     void onSocketError();
+    void onConnectTimeout();
+
+    /// Reports `reason` as a disconnect exactly once per attempt, so that a
+    /// failure which produces both an error and a close is announced once.
+    void announceDisconnect(const QString& reason);
 
     void writeMessage(const Message& message);
     void consumeBuffer();
@@ -60,8 +92,11 @@ private:
     EventBus& bus_;
     Session& session_;
     QSslSocket* socket_ = nullptr;
+    QTimer* connectTimer_ = nullptr;
     EventBus::Token outboundToken_ = 0;
+    CertificateConfirmation confirmCertificate_;
     QByteArray buffer_;
+    QString host_;
     bool useTls_ = true;
     bool allowInvalidCertificates_ = false;
     bool announcedDisconnect_ = true;

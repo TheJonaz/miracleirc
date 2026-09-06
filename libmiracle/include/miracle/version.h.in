@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Generated from version.h.in — do not edit the copy in the build tree.
+
+#pragma once
+
+#include <string_view>
+
+namespace miracle {
+
+/// Every string here is initialised from a literal and never rebound, so
+/// `.data()` is NUL-terminated and may be handed to a C or Qt API directly.
+
+/// The version, and only here. Everything that shows a version to anyone —
+/// --version, the About box, the Debian package, the CTCP VERSION reply —
+/// reads it from this header, which CMake fills in from project(VERSION).
+/// A number that appears in two places is a number that will disagree with
+/// itself eventually.
+inline constexpr int kVersionMajor = @PROJECT_VERSION_MAJOR@;
+inline constexpr int kVersionMinor = @PROJECT_VERSION_MINOR@;
+inline constexpr int kVersionPatch = @PROJECT_VERSION_PATCH@;
+
+/// Semantic version, with the pre-release suffix when there is one:
+/// "0.1.0-dev" before the release, "0.1.0" at it.
+inline constexpr std::string_view kVersion = "@MIRACLE_VERSION@";
+
+/// What git called this commit when CMake last configured — a tag if we are
+/// on one, otherwise an abbreviated hash. Empty in a source tree with no git.
+inline constexpr std::string_view kBuildId = "@MIRACLE_BUILD_ID@";
+
+/// Version and build id together: "0.1.0-dev (g1a2b3c4)". This is the string
+/// to show a human who might have to report a bug against this build.
+inline constexpr std::string_view kVersionFull = "@MIRACLE_VERSION_FULL@";
+
+/// True for a build made from a released tag, false for anything in between.
+inline constexpr bool kIsRelease = @MIRACLE_IS_RELEASE@;
+
+}  // namespace miracle

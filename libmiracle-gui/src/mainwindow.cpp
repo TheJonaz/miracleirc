@@ -5,18 +5,27 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QSslCertificate>
+#include <QSslError>
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QUrl>
 
+#include "miracle/gui/aboutdialog.h"
+#include "miracle/gui/connectdialog.h"
+#include "miracle/gui/settingsdialog.h"
 #include "miracle/net/connection.h"
 #include "miracle/parser.h"
 
@@ -74,6 +83,12 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
         appendTo(kStatusKey, LineKind::Error, QString(), text);
     });
 
+    connection_.setCertificateConfirmation(
+        [this](const QString& host, const QList<QSslError>& errors,
+               const QSslCertificate& certificate) {
+            return confirmCertificate(host, errors, certificate);
+        });
+
     // Created eagerly: there must always be somewhere for unrouted output to
     // land, including the very first connection diagnostic.
     static_cast<void>(statusWindow());
@@ -106,15 +121,8 @@ void MainWindow::buildTree() {
 
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    connect(file->addAction(tr("&Connect...")), &QAction::triggered, this, [this]() {
-        bool ok = false;
-        const QString host = QInputDialog::getText(this, tr("Connect"), tr("Server:"),
-                                                   QLineEdit::Normal,
-                                                   QStringLiteral("irc.libera.chat"), &ok);
-        if (ok && !host.isEmpty()) {
-            connectToServer(host, 6697, true);
-        }
-    });
+    connect(file->addAction(tr("&Connect...")), &QAction::triggered, this,
+            [this]() { showConnectDialog(); });
     connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this,
             [this]() { session_.quit("MiracleIRC"); });
     file->addSeparator();
@@ -127,6 +135,14 @@ void MainWindow::buildMenus() {
             [this]() { setTheme(Theme::dark()); });
     connect(view->addAction(tr("&Light Theme")), &QAction::triggered, this,
             [this]() { setTheme(Theme::light()); });
+    view->addSeparator();
+    QAction* settings = view->addAction(tr("&Settings..."));
+    settings->setShortcut(QKeySequence::Preferences);
+    settings->setMenuRole(QAction::PreferencesRole);
+    connect(settings, &QAction::triggered, this, [this]() {
+        SettingsDialog dialog(this);
+        dialog.exec();
+    });
 
     QMenu* window = menuBar()->addMenu(tr("&Window"));
     connect(window->addAction(tr("&Tile")), &QAction::triggered, mdi_, &QMdiArea::tileSubWindows);
@@ -138,9 +154,18 @@ void MainWindow::buildMenus() {
     connect(next, &QAction::triggered, mdi_, &QMdiArea::activateNextSubWindow);
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
+    // Points at the same list /help prints, so the menu cannot fall behind
+    // the commands the way a second hand-written list would.
     connect(help->addAction(tr("&Commands")), &QAction::triggered, this, [this]() {
-        appendTo(kStatusKey, LineKind::Server, QString(),
-             tr("/join /part /msg /me /nick /topic /names /quit /raw /clear /close /connect"));
+        ChatWindow* active = activeWindow();
+        showHelp(active == nullptr ? kStatusKey : active->target());
+    });
+    help->addSeparator();
+    QAction* about = help->addAction(tr("&About MiracleIRC"));
+    about->setMenuRole(QAction::AboutRole);
+    connect(about, &QAction::triggered, this, [this]() {
+        AboutDialog dialog(this);
+        dialog.exec();
     });
 }
 
@@ -226,8 +251,8 @@ ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
     connect(window, &ChatWindow::queryRequested, this, [this](const QString& nick) {
         activateWindow(openWindow(nick, WindowKind::Query));
     });
-    connect(window, &ChatWindow::whoisRequested, this, [this](const QString& nick) {
-        session_.sendCommand("WHOIS", {nick.toStdString()});
+    connect(window, &ChatWindow::whoisRequested, this, [this, window](const QString& nick) {
+        runWhois(window->target(), nick);
     });
 
     QMdiSubWindow* sub = mdi_->addSubWindow(window);
@@ -482,6 +507,14 @@ void MainWindow::onEvent(const Event& event) {
                 refreshUsers(qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Numeric>) {
+                QStringList params;
+                params.reserve(static_cast<qsizetype>(e.params.size()));
+                for (const std::string& param : e.params) {
+                    params.append(qs(param));
+                }
+                if (showWhoisNumeric(e.code, qs(e.text), params)) {
+                    return;
+                }
                 // Numerics with a dedicated event are already shown; the rest
                 // land in the status window with the server's own wording,
                 // which is often more useful than anything we would write.
@@ -575,7 +608,7 @@ void MainWindow::runCommand(const QString& target, const QString& name, const QS
     } else if (name == QStringLiteral("names")) {
         session_.sendCommand("NAMES", {(rest.isEmpty() ? target : rest).toStdString()});
     } else if (name == QStringLiteral("whois")) {
-        session_.sendCommand("WHOIS", {rest.toStdString()});
+        runWhois(target, rest);
     } else if (name == QStringLiteral("query")) {
         if (!rest.isEmpty()) {
             activateWindow(openWindow(rest, WindowKind::Query));
@@ -587,9 +620,9 @@ void MainWindow::runCommand(const QString& target, const QString& name, const QS
     } else if (name == QStringLiteral("close")) {
         closeWindow(target);
     } else if (name == QStringLiteral("connect") || name == QStringLiteral("server")) {
-        if (!rest.isEmpty()) {
-            connectToServer(rest, 6697, true);
-        }
+        runConnectCommand(target, rest);
+    } else if (name == QStringLiteral("help")) {
+        showHelp(target);
     } else if (name == QStringLiteral("quit")) {
         quitting_ = true;
         session_.quit(rest.isEmpty() ? "MiracleIRC" : rest.toStdString());
@@ -604,6 +637,225 @@ void MainWindow::runCommand(const QString& target, const QString& name, const QS
         session_.send(parsed.message);
     } else {
         appendTo(target, LineKind::Error, QString(), tr("Unknown command: /%1").arg(name));
+    }
+}
+
+void MainWindow::runWhois(const QString& target, const QString& nick) {
+    if (nick.trimmed().isEmpty()) {
+        appendTo(target, LineKind::Error, QString(), tr("Usage: /whois <nick>"));
+        return;
+    }
+    whoisTarget_ = target;
+    whoisOutstanding_ = true;
+    session_.sendCommand("WHOIS", {nick.trimmed().toStdString()});
+}
+
+namespace {
+
+/// "2d 3h 4m", trimmed to the two largest units that are non-zero — a whois
+/// that says someone has been idle for 187452 seconds has answered a
+/// different question than the one that was asked.
+QString humanDuration(qint64 seconds) {
+    if (seconds <= 0) {
+        return QCoreApplication::translate("MainWindow", "a moment");
+    }
+    const qint64 units[] = {seconds / 86400, (seconds % 86400) / 3600, (seconds % 3600) / 60,
+                            seconds % 60};
+    const char* const suffixes[] = {"d", "h", "m", "s"};
+    QStringList parts;
+    for (int i = 0; i < 4 && parts.size() < 2; ++i) {
+        if (units[i] > 0 || !parts.isEmpty()) {
+            parts.append(QStringLiteral("%1%2").arg(units[i]).arg(QLatin1String(suffixes[i])));
+        }
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+}  // namespace
+
+bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringList& params) {
+    // params[0] is always our own nick; params[1] is who was asked about.
+    const QString nick = params.value(1);
+
+    // While a WHOIS is in flight the replies belong to the window it was
+    // asked from. Outside one they are unsolicited — a server volunteering
+    // something — and belong where the rest of the server's chatter goes.
+    // appendTo falls back to the status window on its own if that window has
+    // been closed in the meantime.
+    const QString where = whoisOutstanding_ ? whoisTarget_ : kStatusKey;
+    const auto line = [&](const QString& body) {
+        appendTo(where, LineKind::Server, QString(), body);
+    };
+
+    switch (code) {
+        case 311:  // RPL_WHOISUSER
+            line(tr("%1 is %2@%3 (%4)").arg(nick, params.value(2), params.value(3), text));
+            return true;
+        case 312:  // RPL_WHOISSERVER
+            line(tr("%1 is on %2 (%3)").arg(nick, params.value(2), text));
+            return true;
+        case 319:  // RPL_WHOISCHANNELS
+            line(tr("%1 is on %2").arg(nick, text));
+            return true;
+        case 317: {  // RPL_WHOISIDLE
+            const QString idle = humanDuration(params.value(2).toLongLong());
+            const qint64 signon = params.value(3).toLongLong();
+            if (signon > 0) {
+                line(tr("%1 has been idle %2, online since %3")
+                         .arg(nick, idle,
+                              QDateTime::fromSecsSinceEpoch(signon).toString(
+                                  QStringLiteral("yyyy-MM-dd HH:mm"))));
+            } else {
+                line(tr("%1 has been idle %2").arg(nick, idle));
+            }
+            return true;
+        }
+        case 330:  // RPL_WHOISACCOUNT — "<nick> <account> :is logged in as"
+            line(tr("%1 %2 %3").arg(nick, text, params.value(2)));
+            return true;
+        case 301:  // RPL_AWAY
+            line(tr("%1 is away: %2").arg(nick, text));
+            return true;
+        case 318:  // RPL_ENDOFWHOIS
+        case 369:  // RPL_ENDOFWHOWAS
+            whoisOutstanding_ = false;
+            whoisTarget_.clear();
+            return true;
+        case 401:  // ERR_NOSUCHNICK
+        case 406:  // ERR_WASNOSUCHNICK
+            // Only ours to claim while we are waiting for one; otherwise this
+            // is a failed message to someone and belongs to the status window.
+            if (!whoisOutstanding_) {
+                return false;
+            }
+            appendTo(where, LineKind::Error, QString(), tr("%1: %2").arg(nick, text));
+            whoisOutstanding_ = false;
+            whoisTarget_.clear();
+            return true;
+        case 275:  // RPL_WHOISSECURE, on the networks that use this number
+        case 276:  // certificate fingerprint
+        case 307:  // registered nick
+        case 310:  // help mode / available for help
+        case 313:  // RPL_WHOISOPERATOR
+        case 314:  // RPL_WHOWASUSER
+        case 320:  // extra info, wording entirely up to the network
+        case 335:  // is a bot
+        case 338:  // RPL_WHOISACTUALLY
+        case 378:  // connecting from
+        case 379:  // using modes
+        case 671:  // RPL_WHOISSECURE
+            // The server's own wording is already a sentence about the nick;
+            // all it is missing is who it is about.
+            line(nick.isEmpty() ? text : tr("%1 %2").arg(nick, text));
+            return true;
+        default:
+            return false;
+    }
+}
+
+void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
+    const QStringList words = rest.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (words.isEmpty()) {
+        showConnectDialog();
+        return;
+    }
+
+    QString host = words.first();
+    int port = -1;
+    bool useTls = true;
+    bool allowInvalid = false;
+
+    // "host:port", and "[::1]:port" for an address literal — the brackets are
+    // what tells a trailing port apart from another group of an IPv6 address,
+    // so a bare "::1" is a host and never a host with a port.
+    if (host.startsWith(QLatin1Char('['))) {
+        const int close = host.indexOf(QLatin1Char(']'));
+        if (close < 0) {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("Unterminated address literal: %1").arg(host));
+            return;
+        }
+        const QString suffix = host.mid(close + 1);
+        if (!suffix.isEmpty()) {
+            bool ok = false;
+            port = suffix.startsWith(QLatin1Char(':')) ? suffix.mid(1).toInt(&ok) : 0;
+            if (!ok) {
+                appendTo(target, LineKind::Error, QString(),
+                         tr("Not a port: %1").arg(suffix));
+                return;
+            }
+        }
+        host = host.mid(1, close - 1);
+    } else if (host.count(QLatin1Char(':')) == 1) {
+        const int colon = host.indexOf(QLatin1Char(':'));
+        bool ok = false;
+        port = host.mid(colon + 1).toInt(&ok);
+        if (!ok) {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("Not a port: %1").arg(host.mid(colon + 1)));
+            return;
+        }
+        host = host.left(colon);
+    }
+
+    for (const QString& word : words.mid(1)) {
+        bool ok = false;
+        const int number = word.toInt(&ok);
+        if (ok) {
+            port = number;
+        } else if (word == QStringLiteral("-plain") || word == QStringLiteral("-notls")) {
+            useTls = false;
+        } else if (word == QStringLiteral("-insecure")) {
+            allowInvalid = true;
+        } else {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("Usage: /server <host>[:port] [port] [-plain] [-insecure]"));
+            return;
+        }
+    }
+
+    if (port < 0) {
+        port = useTls ? ConnectDialog::kTlsPort : ConnectDialog::kPlainPort;
+    }
+    if (port < 1 || port > 65535) {
+        appendTo(target, LineKind::Error, QString(), tr("Port out of range: %1").arg(port));
+        return;
+    }
+    if (host.isEmpty()) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("Usage: /server <host>[:port] [port] [-plain] [-insecure]"));
+        return;
+    }
+
+    connectToServer(host, static_cast<std::uint16_t>(port), useTls, allowInvalid);
+}
+
+void MainWindow::showHelp(const QString& target) {
+    // The input box promises /help, so it exists. It lists what runCommand
+    // actually handles — if the two drift apart, this is the one that lies.
+    static const char* const kHelp[] = {
+        "/join #channel            join a channel (/j)",
+        "/part [#channel]          leave this channel, or the one named",
+        "/msg <target> <text>      send to a nick or channel without opening a window (/m)",
+        "/me <text>                send an action to this window",
+        "/query <nick>             open a private window",
+        "/nick <nick>              change nickname",
+        "/topic [text]             show this channel's topic, or set it",
+        "/names [#channel]         list the users on a channel",
+        "/whois <nick>             look a user up",
+        "/server <host>[:port] [port] [-plain] [-insecure]",
+        "                          connect; -plain drops TLS, -insecure trusts the",
+        "                          certificate without asking (/connect)",
+        "/clear                    empty this window's scrollback",
+        "/close                    close this window",
+        "/raw <line>               send a protocol line as typed",
+        "/quit [reason]            disconnect and exit",
+        "//text                    send a line that starts with a slash",
+    };
+
+    appendTo(target, LineKind::Server, QString(), tr("Commands:"));
+    for (const char* line : kHelp) {
+        appendTo(target, LineKind::Server, QString(), QString::fromLatin1(line));
     }
 }
 
@@ -657,8 +909,82 @@ void MainWindow::autoJoin(const QString& channel) {
     pendingJoins_.append(channel);
 }
 
-void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool useTls) {
+void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool useTls,
+                                 bool allowInvalidCertificates) {
+    lastHost_ = host;
+    lastPort_ = port;
+    lastUseTls_ = useTls;
+
+    connection_.setAllowInvalidCertificates(allowInvalidCertificates);
     connection_.connectToServer(host, port, useTls);
+}
+
+bool MainWindow::confirmCertificate(const QString& host, const QList<QSslError>& errors,
+                                   const QSslCertificate& certificate) {
+    // Keyed by the certificate itself, not just the host: a server that comes
+    // back with a different certificate is a different question.
+    const QString digest =
+        QString::fromLatin1(certificate.digest(QCryptographicHash::Sha256).toHex());
+    const QString key = host + QLatin1Char('\n') + digest;
+    if (trustedCertificates_.contains(key)) {
+        return true;
+    }
+
+    QStringList reasons;
+    reasons.reserve(errors.size());
+    for (const QSslError& error : errors) {
+        reasons.append(error.errorString());
+    }
+
+    QStringList details;
+    const QStringList names = certificate.subjectInfo(QSslCertificate::CommonName);
+    details.append(tr("Subject: %1").arg(names.isEmpty() ? tr("(none)") : names.join(", ")));
+    const QStringList issuers = certificate.issuerInfo(QSslCertificate::CommonName);
+    details.append(tr("Issuer: %1").arg(issuers.isEmpty() ? tr("(none)") : issuers.join(", ")));
+    details.append(tr("Valid: %1 to %2")
+                       .arg(certificate.effectiveDate().toString(Qt::ISODate),
+                            certificate.expiryDate().toString(Qt::ISODate)));
+    details.append(tr("SHA-256: %1").arg(digest));
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(tr("Certificate"));
+    box.setText(tr("The certificate offered by %1 could not be verified.").arg(host));
+    box.setInformativeText(reasons.join(QLatin1Char('\n')) + QLatin1Char('\n') +
+                           tr("\nTrusting it means the connection is encrypted but the "
+                              "server's identity is unconfirmed."));
+    box.setDetailedText(details.join(QLatin1Char('\n')));
+
+    QPushButton* trust = box.addButton(tr("Trust"), QMessageBox::AcceptRole);
+    QPushButton* reject = box.addButton(tr("Don't trust"), QMessageBox::RejectRole);
+    // Refusing is the default: an accidental Return must not accept a
+    // certificate the user has not read.
+    box.setDefaultButton(reject);
+    box.setEscapeButton(reject);
+    box.exec();
+
+    if (box.clickedButton() != trust) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Certificate for %1 not trusted.").arg(host));
+        return false;
+    }
+
+    trustedCertificates_.insert(key);
+    appendTo(kStatusKey, LineKind::Server, QString(),
+             tr("Trusting the certificate for %1 (SHA-256 %2) for this session.")
+                 .arg(host, digest));
+    return true;
+}
+
+void MainWindow::showConnectDialog() {
+    ConnectDialog dialog(this);
+    dialog.setHost(lastHost_);
+    dialog.setUseTls(lastUseTls_);
+    dialog.setPort(lastPort_);
+
+    if (dialog.exec() == QDialog::Accepted && !dialog.host().isEmpty()) {
+        connectToServer(dialog.host(), dialog.port(), dialog.useTls());
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

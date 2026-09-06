@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=MiracleIRC
+GenericName=IRC Client
+Comment=An mIRC-shaped IRC client
+Exec=miracle %u
+TryExec=miracle
+Icon=miracleirc
+Terminal=false
+Categories=Network;IRCClient;Chat;
+Keywords=IRC;Chat;Messaging;
+MimeType=x-scheme-handler/irc;x-scheme-handler/ircs;
+StartupWMClass=miracle

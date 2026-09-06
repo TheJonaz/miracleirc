@@ -3,6 +3,7 @@
 #include "miracle/net/connection.h"
 
 #include <QSslSocket>
+#include <QTimer>
 
 #include "miracle/parser.h"
 
@@ -21,6 +22,11 @@ Connection::Connection(EventBus& bus, Session& session, QObject* parent)
     : QObject(parent), bus_(bus), session_(session) {
     socket_ = new QSslSocket(this);
 
+    connectTimer_ = new QTimer(this);
+    connectTimer_->setSingleShot(true);
+    connectTimer_->setInterval(kConnectTimeoutMs);
+    connect(connectTimer_, &QTimer::timeout, this, &Connection::onConnectTimeout);
+
     connect(socket_, &QSslSocket::connected, this, &Connection::onConnected);
     connect(socket_, &QSslSocket::encrypted, this, &Connection::onConnected);
     connect(socket_, &QSslSocket::disconnected, this, &Connection::onDisconnected);
@@ -33,6 +39,18 @@ Connection::Connection(EventBus& bus, Session& session, QObject* parent)
         }
         if (allowInvalidCertificates_) {
             socket_->ignoreSslErrors();
+            return;
+        }
+        if (!confirmCertificate_) {
+            return;
+        }
+        // Asking may take as long as the user takes to read, which is not a
+        // network delay: the attempt timer is paused across the question and
+        // resumed only if the answer lets the handshake continue.
+        connectTimer_->stop();
+        if (confirmCertificate_(host_, errors, socket_->peerCertificate())) {
+            socket_->ignoreSslErrors();
+            connectTimer_->start();
         }
     });
 
@@ -51,6 +69,11 @@ Connection::~Connection() {
 }
 
 void Connection::connectToServer(const QString& host, std::uint16_t port, bool useTls) {
+    // A previous attempt may still be sitting in SYN-SENT against a dead
+    // address; abort() drops it rather than leaving two sockets racing.
+    socket_->abort();
+
+    host_ = host;
     useTls_ = useTls;
     buffer_.clear();
     announcedDisconnect_ = false;
@@ -62,9 +85,11 @@ void Connection::connectToServer(const QString& host, std::uint16_t port, bool u
     } else {
         socket_->connectToHost(host, port);
     }
+    connectTimer_->start();
 }
 
 void Connection::disconnectFromServer() {
+    connectTimer_->stop();
     socket_->disconnectFromHost();
 }
 
@@ -79,24 +104,37 @@ void Connection::onConnected() {
     if (useTls_ && !socket_->isEncrypted()) {
         return;
     }
+    connectTimer_->stop();
     session_.onConnected();
 }
 
 void Connection::onDisconnected() {
-    if (announcedDisconnect_) {
-        return;
-    }
-    announcedDisconnect_ = true;
-    session_.onDisconnected("connection closed");
+    announceDisconnect(QStringLiteral("connection closed"));
 }
 
 void Connection::onSocketError() {
     const QString reason = socket_->errorString();
     emit diagnostic(QStringLiteral("socket: %1").arg(reason));
-    if (!announcedDisconnect_) {
-        announcedDisconnect_ = true;
-        session_.onDisconnected(reason.toStdString());
+    announceDisconnect(reason);
+}
+
+void Connection::onConnectTimeout() {
+    // Nothing arrived in time. Say so, because the alternative — what the
+    // user saw before this existed — is a window that reads "Connecting"
+    // until the kernel gives up minutes later.
+    emit diagnostic(QStringLiteral("connect timed out after %1 s")
+                        .arg(kConnectTimeoutMs / 1000));
+    announceDisconnect(QStringLiteral("connect timed out"));
+    socket_->abort();
+}
+
+void Connection::announceDisconnect(const QString& reason) {
+    connectTimer_->stop();
+    if (announcedDisconnect_) {
+        return;
     }
+    announcedDisconnect_ = true;
+    session_.onDisconnected(reason.toStdString());
 }
 
 void Connection::onReadyRead() {

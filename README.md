@@ -37,6 +37,36 @@ protocol core needs nothing but CMake and a C++20 compiler, and can be built
 alone with `-DMIRACLE_BUILD_QT=OFF` — which is also how the sanitizer CI job
 runs.
 
+## Versions
+
+`project(VERSION)` in the top-level `CMakeLists.txt` is the only place a
+version number is written. CMake generates `miracle/version.h` from it, and
+`--version`, the About box and the Debian package all read that — a number
+that appears in two places is a number that will disagree with itself.
+
+Builds between releases carry a pre-release suffix and the commit they came
+from: `0.1.0-dev (g1a2b3c4)`. Clearing `MIRACLE_VERSION_PRERELEASE` makes a
+release build. The Debian version spells the suffix with a tilde,
+`0.1.0~dev`, because dpkg orders `~` before everything, so a development
+build never looks newer than the release it precedes.
+
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+
+## Packaging
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DMIRACLE_BUILD_TESTS=OFF
+cmake --build build-release -j"$(nproc)"
+cd build-release && cpack -G DEB
+```
+
+The package installs both binaries, the `.desktop` entry and the full
+hicolor icon set, takes its Qt dependencies from `dpkg-shlibdeps` rather than
+a hand-maintained version range, and *recommends* `oidentd` rather than
+depending on it — the client runs fine without one, it just gets a `~` in
+front of its user name. `MIRACLE_PACKAGE_MAINTAINER` sets the Debian
+maintainer field if someone else ever builds the package.
+
 ## Trying it
 
 ```sh

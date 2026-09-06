@@ -21,7 +21,13 @@ add_library(miracle
 
 add_library(Miracle::core ALIAS miracle)
 
-target_include_directories(miracle PUBLIC include)
+# The version header is generated rather than written, so that the number in
+# project(VERSION) is the only one anybody edits.
+configure_file(include/miracle/version.h.in
+               "${CMAKE_CURRENT_BINARY_DIR}/include/miracle/version.h"
+               @ONLY)
+
+target_include_directories(miracle PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/include")
 target_link_libraries(miracle PRIVATE miracle_warnings)
 
 set_target_properties(miracle PROPERTIES

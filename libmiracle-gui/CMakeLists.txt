@@ -7,17 +7,24 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 qt_add_library(miracle-gui STATIC
+    src/aboutdialog.cpp
     src/chatview.cpp
     src/chatwindow.cpp
+    src/connectdialog.cpp
+    src/identd.cpp
     src/inputbox.cpp
     src/mainwindow.cpp
     src/nicklistview.cpp
+    src/settingsdialog.cpp
     src/theme.cpp
+    include/miracle/gui/aboutdialog.h
     include/miracle/gui/chatview.h
     include/miracle/gui/chatwindow.h
+    include/miracle/gui/connectdialog.h
     include/miracle/gui/inputbox.h
     include/miracle/gui/mainwindow.h
-    include/miracle/gui/nicklistview.h)
+    include/miracle/gui/nicklistview.h
+    include/miracle/gui/settingsdialog.h)
 
 add_library(Miracle::gui ALIAS miracle-gui)
 

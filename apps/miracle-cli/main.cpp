@@ -23,6 +23,7 @@
 #include "miracle/net/connection.h"
 #include "miracle/parser.h"
 #include "miracle/session.h"
+#include "miracle/version.h"
 
 namespace {
 
@@ -172,7 +173,7 @@ void handleInput(const std::string& line, miracle::Session& session, std::string
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("miracle-cli"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.0.1"));
+    QCoreApplication::setApplicationVersion(QString::fromUtf8(miracle::kVersionFull.data()));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(

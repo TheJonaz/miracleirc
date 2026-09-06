@@ -1,9 +1,60 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(MiracleIRC
-    VERSION 0.0.1
+    VERSION 0.1.0
     DESCRIPTION "An mIRC-shaped IRC client for Linux"
+    HOMEPAGE_URL "https://github.com/jonaz/miracleirc"
     LANGUAGES CXX)
+
+# --- version ---------------------------------------------------------------
+#
+# project(VERSION) above is the single source of truth. Everything else here
+# decorates it: a pre-release suffix while a version is being worked towards,
+# and the commit the build came from.
+#
+# Semantic versioning, with the phases in the README as the release plan:
+# 0.1.0 lands with F4. Until it does, every build calls itself "0.1.0-dev",
+# which sorts before "0.1.0" in both semver and dpkg — an unreleased build
+# must never look newer than the release it precedes.
+set(MIRACLE_VERSION_PRERELEASE "dev"
+    CACHE STRING "Pre-release suffix; empty for a release build")
+
+if(MIRACLE_VERSION_PRERELEASE)
+    set(MIRACLE_VERSION "${PROJECT_VERSION}-${MIRACLE_VERSION_PRERELEASE}")
+    set(MIRACLE_IS_RELEASE false)
+    # Debian orders '~' before everything, including the empty string, so
+    # 0.1.0~dev upgrades cleanly to 0.1.0. A '-' here would sort *after* it.
+    set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}~${MIRACLE_VERSION_PRERELEASE}")
+else()
+    set(MIRACLE_VERSION "${PROJECT_VERSION}")
+    set(MIRACLE_IS_RELEASE true)
+    set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}")
+endif()
+
+# The build id is resolved when CMake configures, so the tree is watched for
+# the two files that change when HEAD moves — otherwise a build made after a
+# commit would still claim the previous one.
+set(MIRACLE_BUILD_ID "")
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" describe --always --tags --abbrev=8
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        OUTPUT_VARIABLE MIRACLE_BUILD_ID
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${PROJECT_SOURCE_DIR}/.git/HEAD"
+        "${PROJECT_SOURCE_DIR}/.git/index")
+endif()
+
+if(MIRACLE_BUILD_ID)
+    set(MIRACLE_VERSION_FULL "${MIRACLE_VERSION} (${MIRACLE_BUILD_ID})")
+else()
+    set(MIRACLE_VERSION_FULL "${MIRACLE_VERSION}")
+endif()
+
+message(STATUS "MiracleIRC ${MIRACLE_VERSION_FULL}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,3 +107,59 @@ if(MIRACLE_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# --- installation ----------------------------------------------------------
+
+include(GNUInstallDirs)
+
+if(MIRACLE_BUILD_QT)
+    install(TARGETS miracle-app miracle-cli
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
+    install(FILES assets/miracleirc.desktop
+        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
+
+    # The whole hicolor tree at once: every size the SVG was rendered to,
+    # plus the SVG itself for shells that would rather scale it themselves.
+    install(DIRECTORY assets/icons/hicolor
+        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons")
+endif()
+
+# --- packaging -------------------------------------------------------------
+#
+# One package, built with `cpack -G DEB` from a Release build tree. The
+# version comes from the same place everything else does; the Debian form of
+# it is the one with '~' before the pre-release suffix.
+
+set(MIRACLE_PACKAGE_MAINTAINER "jonaz <info@thern.io>"
+    CACHE STRING "Debian maintainer field: Name <email>")
+
+set(CPACK_PACKAGE_NAME "miracleirc")
+set(CPACK_PACKAGE_VERSION "${MIRACLE_DEB_VERSION}")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
+set(CPACK_PACKAGE_HOMEPAGE_URL "${PROJECT_HOMEPAGE_URL}")
+set(CPACK_PACKAGE_CONTACT "${MIRACLE_PACKAGE_MAINTAINER}")
+set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENSE")
+set(CPACK_PACKAGE_FILE_NAME "miracleirc_${MIRACLE_DEB_VERSION}")
+set(CPACK_STRIP_FILES ON)
+
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${MIRACLE_PACKAGE_MAINTAINER}")
+set(CPACK_DEBIAN_PACKAGE_SECTION "net")
+set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
+# Let dpkg-shlibdeps read the binaries rather than maintaining a Qt version
+# range by hand, which would be wrong the first time Qt moved.
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+# Recommended, not required: the client works without an ident daemon, it
+# just gets a ~ in front of its user name. Settings offers to install this.
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "oidentd")
+# One string, not a list: CMake joins a list with semicolons and they end up
+# in the control file. The summary above is the first line already, so this
+# is only the body.
+set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
+"A feature clone of mIRC's interface, written in C++20 against Qt 6.
+Nothing is decompiled or copied from mIRC: the behaviour is reimplemented
+from the public protocol specifications and mIRC's own documentation, and
+the icons are drawn from scratch.")
+
+include(CPack)

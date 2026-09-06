@@ -2,17 +2,28 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 
 #include "miracle/eventbus.h"
 #include "miracle/gui/mainwindow.h"
 #include "miracle/net/connection.h"
 #include "miracle/session.h"
+#include "miracle/version.h"
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("MiracleIRC"));
-    QApplication::setApplicationVersion(QStringLiteral("0.0.1"));
+    QApplication::setApplicationVersion(QString::fromUtf8(miracle::kVersionFull.data()));
     QApplication::setOrganizationName(QStringLiteral("MiracleIRC"));
+    // Names the .desktop file so the shell can match the window to the
+    // installed icon instead of falling back to a generic one.
+    QGuiApplication::setDesktopFileName(QStringLiteral("miracleirc"));
+
+    QIcon icon;
+    for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
+        icon.addFile(QStringLiteral(":/icons/hicolor/%1x%1/apps/miracleirc.png").arg(size));
+    }
+    QApplication::setWindowIcon(icon);
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("An mIRC-shaped IRC client for Linux."));
@@ -29,6 +40,8 @@ int main(int argc, char** argv) {
                                            QStringLiteral("Channel to join on connect."),
                                            QStringLiteral("channel"));
     const QCommandLineOption plainOption(QStringLiteral("plain"), QStringLiteral("Disable TLS."));
+    const QCommandLineOption insecureOption(
+        QStringLiteral("insecure"), QStringLiteral("Accept invalid TLS certificates."));
     const QCommandLineOption lightOption(QStringLiteral("light"),
                                          QStringLiteral("Start with the light theme."));
 
@@ -36,6 +49,7 @@ int main(int argc, char** argv) {
     parser.addOption(nickOption);
     parser.addOption(channelOption);
     parser.addOption(plainOption);
+    parser.addOption(insecureOption);
     parser.addOption(lightOption);
     parser.process(app);
 
@@ -64,9 +78,12 @@ int main(int argc, char** argv) {
 
     const QStringList positional = parser.positionalArguments();
     if (!positional.isEmpty()) {
-        window.connectToServer(positional.first(),
-                               static_cast<std::uint16_t>(parser.value(portOption).toUShort()),
-                               !parser.isSet(plainOption));
+        const bool useTls = !parser.isSet(plainOption);
+        // --plain without --port means the plaintext default, not the TLS one.
+        const auto port = static_cast<std::uint16_t>(
+            parser.isSet(portOption) ? parser.value(portOption).toUShort()
+                                     : (useTls ? 6697 : 6667));
+        window.connectToServer(positional.first(), port, useTls, parser.isSet(insecureOption));
     }
 
     return QApplication::exec();

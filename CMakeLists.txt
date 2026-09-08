@@ -60,8 +60,12 @@ endif()
 # newer build as an upgrade. The date keeps the '~dev' that holds the build
 # below 0.1.0, and adds a trailing number that only ever grows, so each dev
 # build upgrades cleanly to the next and still yields to the release.
+# MIRACLE_VERSION_SHORT is the version without the build date — "0.1.0-dev",
+# the form to show where the date would only be noise, such as the QUIT line a
+# departing client leaves in a channel.
 if(MIRACLE_VERSION_PRERELEASE)
     set(MIRACLE_IS_RELEASE false)
+    set(MIRACLE_VERSION_SHORT "${PROJECT_VERSION}-${MIRACLE_VERSION_PRERELEASE}")
     if(MIRACLE_BUILD_DATE)
         set(MIRACLE_VERSION
             "${PROJECT_VERSION}-${MIRACLE_VERSION_PRERELEASE}.${MIRACLE_BUILD_DATE}")
@@ -75,6 +79,7 @@ if(MIRACLE_VERSION_PRERELEASE)
     endif()
 else()
     set(MIRACLE_IS_RELEASE true)
+    set(MIRACLE_VERSION_SHORT "${PROJECT_VERSION}")
     set(MIRACLE_VERSION "${PROJECT_VERSION}")
     set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}")
 endif()

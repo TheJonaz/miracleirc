@@ -21,8 +21,13 @@ inline constexpr int kVersionMinor = @PROJECT_VERSION_MINOR@;
 inline constexpr int kVersionPatch = @PROJECT_VERSION_PATCH@;
 
 /// Semantic version, with the pre-release suffix when there is one:
-/// "0.1.0-dev" before the release, "0.1.0" at it.
+/// "0.1.0-dev" before the release, "0.1.0" at it. A dev build carries its
+/// commit date too: "0.1.0-dev.20260908152130".
 inline constexpr std::string_view kVersion = "@MIRACLE_VERSION@";
+
+/// The same version without the build date — "0.1.0-dev". For places the
+/// date would only clutter, such as a QUIT line seen by a whole channel.
+inline constexpr std::string_view kVersionShort = "@MIRACLE_VERSION_SHORT@";
 
 /// What git called this commit when CMake last configured — a tag if we are
 /// on one, otherwise an abbreviated hash. Empty in a source tree with no git.

@@ -26,6 +26,9 @@ class QSslCertificate;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QSslError;
+class QAction;
+class QToolButton;
+class QIcon;
 
 namespace miracle::net {
 class Connection;
@@ -65,6 +68,23 @@ protected:
 private:
     void buildMenus();
     void buildToolBar();
+
+    /// The connect button wears two faces — Connect when there is no session,
+    /// Disconnect when there is — so one button is the whole of that state.
+    /// Called wherever connection state changes, next to updateStatusBar.
+    void updateConnectAction();
+    void toggleConnection();
+
+    /// The channel-list button, which is a /list with a toolbar face on it.
+    void requestChannelList();
+
+    /// Favourites: a dropdown of saved channels, joined on click, kept in
+    /// QSettings so they outlive the session. The menu is rebuilt on demand
+    /// rather than kept in step, because it is only ever seen when opened.
+    void rebuildFavouritesMenu();
+    void addCurrentToFavourites();
+    [[nodiscard]] QStringList favouriteChannels() const;
+    void setFavouriteChannels(const QStringList& channels);
     void buildTree();
     void buildStatusBar();
 
@@ -218,6 +238,9 @@ private:
     QLabel* statusServer_ = nullptr;
     QLabel* statusLag_ = nullptr;
     QLabel* statusUpdate_ = nullptr;  ///< The update mark; hidden until there is one.
+
+    QAction* connectAction_ = nullptr;      ///< Connect ⇄ Disconnect, one button.
+    QToolButton* favouritesButton_ = nullptr;
 
     UpdateChecker* updateChecker_ = nullptr;
     QNetworkAccessManager* downloadNet_ = nullptr;

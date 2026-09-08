@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Options. mIRC draws a toolbox here; a cog says "settings" more plainly
+     and is my own to draw. Eight teeth as one rotated group, a steel body, a
+     pale hub with a hole so it reads as a gear and not a sun. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fa0b4"/>
+      <stop offset="1" stop-color="#556173"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#steel)" stroke="#3c4552" stroke-width="1.1" stroke-linejoin="round">
+    <g>
+      <rect x="14" y="1.5" width="4" height="8" rx="1"/>
+      <rect x="14" y="22.5" width="4" height="8" rx="1"/>
+      <rect x="14" y="1.5" width="4" height="8" rx="1" transform="rotate(45 16 16)"/>
+      <rect x="14" y="22.5" width="4" height="8" rx="1" transform="rotate(45 16 16)"/>
+      <rect x="14" y="1.5" width="4" height="8" rx="1" transform="rotate(90 16 16)"/>
+      <rect x="14" y="22.5" width="4" height="8" rx="1" transform="rotate(90 16 16)"/>
+      <rect x="14" y="1.5" width="4" height="8" rx="1" transform="rotate(135 16 16)"/>
+      <rect x="14" y="22.5" width="4" height="8" rx="1" transform="rotate(135 16 16)"/>
+    </g>
+    <circle cx="16" cy="16" r="9.5"/>
+  </g>
+  <circle cx="16" cy="16" r="5.4" fill="#dfe6ee" stroke="#3c4552" stroke-width="1.1"/>
+  <circle cx="16" cy="16" r="2.2" fill="#556173"/>
+</svg>

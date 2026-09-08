@@ -15,6 +15,12 @@ Working towards 0.1.0, which lands with F4.
 
 ### Added
 
+- **A toolbar of icons**, in mIRC's spirit and drawn from scratch: Connect
+  (a lightning bolt that turns to a stopped bolt for Disconnect once a session
+  is up), Options, Channel list (a `/list`), and Favourites — a dropdown of
+  saved channels kept in the settings, joined on click, with the current
+  channel addable and any removable. The bare **Join** and **Part** text
+  buttons are gone.
 - **A quiet update check.** A few seconds after start the client asks the CDN
   whether a newer build exists and, if one does, shows a clickable mark in the
   status bar — never a popup. Clicking it downloads the package (progress in

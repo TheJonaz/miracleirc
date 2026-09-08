@@ -26,7 +26,11 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QIcon>
+#include <QMenu>
 #include <QNetworkAccessManager>
+#include <QSettings>
+#include <QToolButton>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
@@ -53,6 +57,20 @@ FormattedText formatted(const QString& text) {
 
 QString qs(const std::string& text) {
     return QString::fromStdString(text);
+}
+
+/// The toolbar icon of a given name, built from the two embedded sizes.
+///
+/// The artwork is drawn as SVG under resources/icons, but what ships is PNG
+/// rasterised from it at build authoring time: that keeps the toolbar off the
+/// Qt SVG module, which is a runtime dependency the package would otherwise
+/// have to pull in for four small pictures. QIcon is handed both a 24 and a
+/// 48, and picks whichever the toolbar — normal or high-DPI — actually needs.
+QIcon toolIcon(const QString& name) {
+    QIcon icon;
+    icon.addFile(QStringLiteral(":/icons/%1_24.png").arg(name));
+    icon.addFile(QStringLiteral(":/icons/%1_48.png").arg(name));
+    return icon;
 }
 
 /// Where the client looks for news of itself. Compiled in, because it is the
@@ -211,25 +229,85 @@ void MainWindow::buildMenus() {
 }
 
 void MainWindow::buildToolBar() {
+    // mIRC's toolbar is icons, not words, and this is the near end of it:
+    // Connect, Options, the channel list, and Favourites. Icons only, with
+    // the name in the tooltip — the same bargain mIRC strikes.
     auto* bar = addToolBar(tr("Main"));
     bar->setMovable(false);
-    bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    bar->setIconSize(QSize(22, 22));
 
-    connect(bar->addAction(tr("Join")), &QAction::triggered, this, [this]() {
-        bool ok = false;
-        const QString channel =
-            QInputDialog::getText(this, tr("Join"), tr("Channel:"), QLineEdit::Normal,
-                                  QStringLiteral("#"), &ok);
-        if (ok && !channel.isEmpty()) {
-            session_.join(channel.toStdString());
-        }
+    // Connect / Disconnect — one action wearing whichever face fits the
+    // moment. updateConnectAction sets its icon, text and tooltip.
+    connectAction_ = bar->addAction(toolIcon(QStringLiteral("connect")),
+                                    tr("Connect"));
+    connect(connectAction_, &QAction::triggered, this, &MainWindow::toggleConnection);
+    updateConnectAction();
+
+    bar->addSeparator();
+
+    QAction* options = bar->addAction(toolIcon(QStringLiteral("options")),
+                                      tr("Options"));
+    options->setToolTip(tr("Options"));
+    connect(options, &QAction::triggered, this, [this]() {
+        SettingsDialog dialog(this);
+        dialog.exec();
     });
-    connect(bar->addAction(tr("Part")), &QAction::triggered, this, [this]() {
-        if (ChatWindow* window = activeWindow();
-            window != nullptr && window->kind() == WindowKind::Channel) {
-            session_.part(window->target().toStdString());
-        }
-    });
+
+    QAction* channels = bar->addAction(toolIcon(QStringLiteral("channels")),
+                                       tr("Channel List"));
+    channels->setToolTip(tr("Channel list (/list)"));
+    connect(channels, &QAction::triggered, this, &MainWindow::requestChannelList);
+
+    bar->addSeparator();
+
+    // Favourites is a button with a menu hanging off it: the icon opens the
+    // list, and there is no primary action behind it, so the whole button is
+    // the dropdown.
+    favouritesButton_ = new QToolButton(this);
+    favouritesButton_->setIcon(toolIcon(QStringLiteral("favourites")));
+    favouritesButton_->setToolTip(tr("Favourites"));
+    favouritesButton_->setPopupMode(QToolButton::InstantPopup);
+    favouritesButton_->setAutoRaise(true);
+    auto* menu = new QMenu(favouritesButton_);
+    favouritesButton_->setMenu(menu);
+    // Rebuilt each time it opens, so it always reflects what is saved and
+    // which window is current without being kept in step from elsewhere.
+    connect(menu, &QMenu::aboutToShow, this, &MainWindow::rebuildFavouritesMenu);
+    bar->addWidget(favouritesButton_);
+}
+
+void MainWindow::updateConnectAction() {
+    if (connectAction_ == nullptr) {
+        return;
+    }
+    const bool live = connection_.isConnected();
+    connectAction_->setIcon(toolIcon(live ? QStringLiteral("disconnect")
+                                          : QStringLiteral("connect")));
+    connectAction_->setText(live ? tr("Disconnect") : tr("Connect"));
+    connectAction_->setToolTip(live ? tr("Disconnect from the server")
+                                    : tr("Connect to a server"));
+}
+
+void MainWindow::toggleConnection() {
+    if (connection_.isConnected()) {
+        // A user-initiated quit, so the window stays open afterwards — this is
+        // not the app closing, only the link dropping.
+        session_.quit("MiracleIRC");
+        connection_.disconnectFromServer();
+    } else {
+        showConnectDialog();
+    }
+}
+
+void MainWindow::requestChannelList() {
+    if (!session_.registered()) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Not connected — /list needs a server."));
+        return;
+    }
+    activateWindow(statusWindow());
+    session_.sendCommand("LIST", {});
 }
 
 void MainWindow::buildStatusBar() {
@@ -1486,6 +1564,7 @@ void MainWindow::updateStatusBar() {
     statusLag_->setText(QString());
     setWindowTitle(nick.isEmpty() ? tr("MiracleIRC")
                                   : tr("MiracleIRC — %1").arg(nick));
+    updateConnectAction();
 }
 
 void MainWindow::autoJoin(const QString& channel) {
@@ -1567,6 +1646,101 @@ void MainWindow::showConnectDialog() {
 
     if (dialog.exec() == QDialog::Accepted && !dialog.host().isEmpty()) {
         connectToServer(dialog.host(), dialog.port(), dialog.useTls());
+    }
+}
+
+// --- favourites ------------------------------------------------------------
+
+QStringList MainWindow::favouriteChannels() const {
+    QSettings settings;
+    return settings.value(QStringLiteral("favourites/channels")).toStringList();
+}
+
+void MainWindow::setFavouriteChannels(const QStringList& channels) {
+    QSettings settings;
+    settings.setValue(QStringLiteral("favourites/channels"), channels);
+}
+
+void MainWindow::addCurrentToFavourites() {
+    ChatWindow* window = activeWindow();
+    if (window == nullptr || window->kind() != WindowKind::Channel) {
+        return;
+    }
+    const QString channel = window->target();
+    QStringList favourites = favouriteChannels();
+    // Folded against what the network calls the same name, so #Foo and #foo
+    // do not both end up on the list.
+    for (const QString& existing : favourites) {
+        if (key(existing) == key(channel)) {
+            return;
+        }
+    }
+    favourites.append(channel);
+    setFavouriteChannels(favourites);
+}
+
+void MainWindow::rebuildFavouritesMenu() {
+    QMenu* menu = favouritesButton_->menu();
+    menu->clear();
+
+    // "Add current channel" — live only when the window in front is a channel
+    // that is not already saved.
+    ChatWindow* window = activeWindow();
+    const bool onChannel =
+        window != nullptr && window->kind() == WindowKind::Channel;
+    const QString current = onChannel ? window->target() : QString();
+    const QStringList favourites = favouriteChannels();
+
+    bool alreadySaved = false;
+    for (const QString& channel : favourites) {
+        if (!current.isEmpty() && key(channel) == key(current)) {
+            alreadySaved = true;
+            break;
+        }
+    }
+
+    QAction* add = menu->addAction(
+        current.isEmpty() ? tr("Add current channel")
+                          : tr("Add %1 to favourites").arg(current));
+    add->setEnabled(onChannel && !alreadySaved);
+    connect(add, &QAction::triggered, this, &MainWindow::addCurrentToFavourites);
+
+    menu->addSeparator();
+
+    if (favourites.isEmpty()) {
+        QAction* none = menu->addAction(tr("No favourites yet"));
+        none->setEnabled(false);
+        return;
+    }
+
+    // Each favourite joins on click — which is what a favourite is for.
+    for (const QString& channel : favourites) {
+        connect(menu->addAction(channel), &QAction::triggered, this,
+                [this, channel]() {
+                    if (!session_.registered()) {
+                        appendTo(kStatusKey, LineKind::Error, QString(),
+                                 tr("Not connected — connect before joining %1.")
+                                     .arg(channel));
+                        return;
+                    }
+                    session_.join(channel.toStdString());
+                });
+    }
+
+    // Removal without a dialog: a submenu that takes one back off the list.
+    menu->addSeparator();
+    QMenu* remove = menu->addMenu(tr("Remove"));
+    for (const QString& channel : favourites) {
+        connect(remove->addAction(channel), &QAction::triggered, this,
+                [this, channel]() {
+                    QStringList kept;
+                    for (const QString& existing : favouriteChannels()) {
+                        if (key(existing) != key(channel)) {
+                            kept.append(existing);
+                        }
+                    }
+                    setFavouriteChannels(kept);
+                });
     }
 }
 

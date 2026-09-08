@@ -21,6 +21,25 @@ qt_add_resources(miracle-app "icons"
         "${PROJECT_SOURCE_DIR}/assets/icons/hicolor/128x128/apps/miracleirc.png"
         "${PROJECT_SOURCE_DIR}/assets/icons/hicolor/256x256/apps/miracleirc.png")
 
+# The toolbar icons, likewise in the executable rather than libmiracle-gui,
+# for the same reason as above. The artwork is SVG under the GUI library's
+# resources; what is embedded is the PNG rendered from it, so the toolbar
+# owes nothing to the Qt SVG runtime module.
+qt_add_resources(miracle-app "toolbar"
+    PREFIX "/"
+    BASE "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources"
+    FILES
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/connect_24.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/connect_48.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/disconnect_24.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/disconnect_48.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/options_24.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/options_48.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/channels_24.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/channels_48.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/favourites_24.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/favourites_48.png")
+
 target_link_libraries(miracle-app
     PRIVATE miracle-gui Qt6::Core Qt6::Widgets miracle_qt_warnings)
 

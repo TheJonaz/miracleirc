@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Miracle IRC — the mIRC feel, native on Linux</title>
+<meta name="description" content="Miracle IRC is a from-scratch clone of mIRC's interface for Linux, built on Qt 6. The colours, the windows, the commands, the muscle memory — installed in one line with apt.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Miracle IRC — the mIRC feel, native on Linux">
+<meta property="og:description" content="A from-scratch clone of mIRC's interface for Linux, built on Qt 6. Installed in one line with apt.">
+<meta property="og:url" content="https://miracle.thern.io/">
+<link rel="canonical" href="https://miracle.thern.io/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%2317213b'/%3E%3Cg stroke='%23eef2fb' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M14 8 L12 24'/%3E%3Cpath d='M21 8 L19 24'/%3E%3Cpath d='M8 13 L24 13'/%3E%3Cpath d='M7 19 L23 19'/%3E%3C/g%3E%3Cpath d='M25 4 c.6 3.4 1.4 4.2 4.8 4.8 c-3.4.6-4.2 1.4-4.8 4.8 c-.6-3.4-1.4-4.2-4.8-4.8 c3.4-.6 4.2-1.4 4.8-4.8z' fill='%23ef9a15'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#e9edf5; --ink:#17213b; --slate:#586a8c; --line:#d3dbe9;
+    --paper:#ffffff; --spark:#ef9a15; --spark-deep:#c9790a;
+    --tile:#17213b; --tile-2:#232f52;
+    /* the classic sixteen, as mIRC renders them */
+    --c-green:#009300; --c-blue:#00007f; --c-red:#e01329; --c-purple:#9c009c;
+    --c-teal:#009393; --c-orange:#e97b00; --c-navy:#00007f;
+    --sans:'Space Grotesk',system-ui,sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,'Cascadia Code',Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font-family:var(--sans);font-size:17px;line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{width:min(1120px,92vw);margin-inline:auto}
+  a{color:inherit}
+  h1,h2,h3{line-height:1.05;letter-spacing:-.02em;font-weight:700;margin:0}
+
+  /* header */
+  header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .bar{display:flex;align-items:center;gap:20px;height:66px}
+  .brand{display:flex;align-items:center;gap:11px;text-decoration:none;font-weight:700;font-size:19px}
+  .brand svg{width:30px;height:30px;display:block}
+  .brand .irc{color:var(--slate);font-weight:500}
+  nav{margin-left:auto;display:flex;gap:26px;align-items:center;font-size:15px;font-weight:500}
+  nav a{color:var(--slate);text-decoration:none}
+  nav a:hover{color:var(--ink)}
+  .ghost{border:1px solid var(--ink);border-radius:9px;padding:8px 15px;color:var(--ink);
+    text-decoration:none;font-weight:600;font-size:15px}
+  .ghost:hover{background:var(--ink);color:#fff}
+
+  /* hero */
+  .hero{display:grid;grid-template-columns:1fr 1.02fr;gap:54px;align-items:center;
+    padding:74px 0 68px}
+  .kick{font-family:var(--mono);font-size:14px;color:var(--spark-deep);font-weight:500;margin:0 0 18px}
+  .hero h1{font-size:clamp(38px,5.3vw,62px)}
+  .hero h1 .m{color:var(--spark)}
+  .lede{font-size:19px;color:var(--slate);max-width:30ch;margin:20px 0 30px}
+  .cta{display:flex;gap:13px;flex-wrap:wrap;align-items:center}
+  .btn{background:var(--spark);color:#231301;text-decoration:none;font-weight:700;
+    padding:13px 22px;border-radius:11px;font-size:16px;border:0;cursor:pointer;
+    box-shadow:0 1px 0 var(--spark-deep)}
+  .btn:hover{background:#ffab24}
+  .btn.line{background:transparent;color:var(--ink);box-shadow:none;
+    border:1px solid var(--line);font-weight:600}
+  .btn.line:hover{border-color:var(--ink)}
+  .undernote{font-size:14px;color:var(--slate);margin:16px 0 0}
+  .undernote code{font-family:var(--mono);color:var(--ink)}
+
+  /* the channel window — the star */
+  .win{background:var(--paper);border-radius:12px;border:1px solid #c7d0e0;
+    box-shadow:0 24px 60px -28px rgba(23,33,59,.5),0 2px 0 #fff inset;overflow:hidden}
+  .win .title{background:linear-gradient(#2b3a63,#1d2949);color:#dde5f5;
+    font-size:13px;font-weight:600;padding:8px 13px;display:flex;align-items:center;gap:8px;
+    font-family:var(--mono)}
+  .win .dot{width:10px;height:10px;border-radius:50%;background:#ef9a15;box-shadow:16px 0 0 #58678a,32px 0 0 #58678a}
+  .win .topic{background:#f4f6fb;border-bottom:1px solid #e5e9f2;
+    font-size:12.5px;padding:6px 13px;color:#465579;font-family:var(--mono)}
+  .win .grid{display:grid;grid-template-columns:1fr 132px;min-height:280px}
+  .chat{padding:12px 14px;font-family:var(--mono);font-size:13.5px;line-height:1.85;overflow:hidden}
+  .chat .t{color:#9aa6be}
+  .chat .j{color:var(--c-green)}
+  .chat .n-op{color:var(--c-green);font-weight:600}
+  .chat .n-v{color:var(--c-navy);font-weight:600}
+  .chat .n{color:#17213b;font-weight:600}
+  .chat .say{color:#17213b}
+  .chat .me{color:var(--c-purple)}
+  .chat .link{color:var(--c-navy);text-decoration:underline}
+  .nicks{border-left:1px solid #e5e9f2;background:#fbfcfe;padding:11px 0;
+    font-family:var(--mono);font-size:13px}
+  .nicks div{padding:1px 13px}
+  .nicks .op{color:var(--c-purple);font-weight:600}
+  .nicks .op2{color:var(--c-green);font-weight:600}
+  .nicks .v{color:var(--c-navy);font-weight:600}
+  .win .edit{border-top:1px solid #e5e9f2;padding:9px 13px;font-family:var(--mono);
+    font-size:13px;color:#9aa6be;display:flex;align-items:center;gap:7px}
+  .win .edit .caret{width:7px;height:15px;background:var(--spark);animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+
+  /* section scaffolding */
+  section{padding:64px 0}
+  .eyebrow{font-family:var(--mono);font-size:13px;color:var(--spark-deep);margin:0 0 14px}
+  h2{font-size:clamp(28px,3.6vw,40px)}
+  .sub{color:var(--slate);max-width:56ch;margin:14px 0 0;font-size:18px}
+
+  /* install */
+  .install{background:var(--tile);color:#e7ecf7;border-radius:18px;padding:44px clamp(24px,4vw,52px);
+    position:relative;overflow:hidden}
+  .install h2{color:#fff}
+  .install .sub{color:#9fb0d4}
+  .code{position:relative;margin-top:26px;background:#0f1730;
+    border:1px solid #2b3a63;border-radius:12px;padding:20px 22px;
+    font-family:var(--mono);font-size:14px;line-height:1.9;color:#dfe7f7;
+    white-space:pre;overflow-x:auto}
+  .code .c{color:#7f8fb5}
+  .code .cmd{color:#fff}
+  .code b{color:var(--spark);font-weight:600}
+  .copy{position:absolute;top:13px;right:13px;background:#2b3a63;border:0;color:#cdd8f0;
+    font-family:var(--mono);font-size:13px;padding:6px 12px;border-radius:8px;cursor:pointer}
+  .copy:hover{background:#3a4d7f}
+  .copy.ok{background:var(--c-green);color:#fff}
+  .install .after{margin:20px 0 0;color:#9fb0d4;font-size:15px}
+  .install .after b{color:#e7ecf7;font-weight:600}
+
+  /* features */
+  .feats{display:grid;grid-template-columns:repeat(2,1fr);gap:2px 46px;margin-top:34px}
+  .feat{padding:22px 0;border-top:1px solid var(--line);display:grid;
+    grid-template-columns:26px 1fr;gap:16px;align-items:start}
+  .feat .mk{width:15px;height:15px;border-radius:4px;margin-top:5px}
+  .feat h3{font-size:19px;letter-spacing:-.01em}
+  .feat p{margin:6px 0 0;color:var(--slate);font-size:15.5px;line-height:1.55}
+
+  /* palette band */
+  .palette{text-align:center}
+  .swatches{display:flex;flex-wrap:wrap;gap:0;justify-content:center;margin-top:30px;
+    border-radius:14px;overflow:hidden;border:1px solid var(--line)}
+  .swatches span{flex:1 1 6.25%;height:74px;min-width:56px}
+  .palnote{color:var(--slate);font-size:14px;margin:18px 0 0;font-family:var(--mono)}
+
+  /* roadmap */
+  .road{display:grid;gap:0;margin-top:36px}
+  .step{display:grid;grid-template-columns:92px 1fr;gap:22px;padding:18px 0;
+    border-top:1px solid var(--line);align-items:baseline}
+  .step .ph{font-family:var(--mono);font-weight:600;font-size:15px;color:var(--ink);
+    display:flex;align-items:center;gap:9px}
+  .step .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--line);background:var(--paper)}
+  .step.done .dot{background:var(--c-green);border-color:var(--c-green)}
+  .step.now .dot{background:var(--spark);border-color:var(--spark);box-shadow:0 0 0 4px #fbe3b8}
+  .step .what{font-size:17px}
+  .step .what b{font-weight:600}
+  .step .what .s{color:var(--slate);font-size:15px}
+  .step.done .ph,.step.done .what{opacity:.62}
+
+  footer{border-top:1px solid var(--line);padding:46px 0 60px;color:var(--slate);font-size:14.5px}
+  .fgrid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:30px}
+  footer b{color:var(--ink);font-weight:600}
+  footer .gpg{font-family:var(--mono);font-size:12.5px;word-spacing:-2px}
+  footer a{color:var(--slate);text-decoration:underline;text-underline-offset:2px}
+  footer a:hover{color:var(--ink)}
+
+  @media(max-width:860px){
+    .hero{grid-template-columns:1fr;gap:38px;padding:44px 0}
+    .feats{grid-template-columns:1fr;gap:0}
+    .fgrid{grid-template-columns:1fr;gap:22px}
+    .step{grid-template-columns:74px 1fr;gap:14px}
+    nav a:not(.ghost){display:none}
+  }
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto}}
+  :focus-visible{outline:3px solid var(--spark);outline-offset:2px;border-radius:4px}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="Miracle IRC — home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="7" fill="#17213b"/><g stroke="#eef2fb" stroke-width="3" stroke-linecap="round"><path d="M14 8 L12 24"/><path d="M21 8 L19 24"/><path d="M8 13 L24 13"/><path d="M7 19 L23 19"/></g><path d="M25 4c.6 3.4 1.4 4.2 4.8 4.8-3.4.6-4.2 1.4-4.8 4.8-.6-3.4-1.4-4.2-4.8-4.8 3.4-.6 4.2-1.4 4.8-4.8z" fill="#ef9a15"/></svg>
+      Miracle<span class="irc">&nbsp;IRC</span>
+    </a>
+    <nav>
+      <a href="#install">Install</a>
+      <a href="#features">Features</a>
+      <a href="#roadmap">Roadmap</a>
+      <a class="ghost" href="#install">Get it</a>
+    </nav>
+  </div>
+</header>
+
+<a id="top"></a>
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <p class="kick">// a clean-room clone of mIRC, for Linux</p>
+      <h1>The <span class="m">mIRC</span> feel,<br>native on Linux.</h1>
+      <p class="lede">The colours, the windows, the nick list, the commands your fingers already know — rebuilt from scratch on Qt&nbsp;6. Not a port. A faithful remake.</p>
+      <div class="cta">
+        <a class="btn" href="#install">Install with apt</a>
+        <a class="btn line" href="#features">See what's inside</a>
+      </div>
+      <p class="undernote">Debian &amp; Ubuntu · one <code>apt</code> line · signed &amp; self-updating</p>
+    </div>
+
+    <div class="win" aria-label="A Miracle IRC channel window">
+      <div class="title"><span class="dot"></span>&nbsp;&nbsp;&nbsp;#sweden — Miracle</div>
+      <div class="topic">Topic: welcome — be nice, /list for more channels</div>
+      <div class="grid">
+        <div class="chat" aria-hidden="true">
+          <div><span class="t">21:04</span> <span class="j">--&gt; Joined #sweden at 2026-09-08 21:04</span></div>
+          <div><span class="t">21:04</span> <span class="j">--- Topic set by frida on 2026-08-30 19:12</span></div>
+          <div><span class="t">21:05</span> <span class="n-op">@lisa</span> <span class="say">morning! anyone tried the new build?</span></div>
+          <div><span class="t">21:05</span> <span class="n-v">+bjorn</span> <span class="say">yep, themes are under settings now</span></div>
+          <div><span class="t">21:06</span> <span class="n">kalle</span> <span class="say">the mirc palette is </span><span style="color:var(--c-red)">s</span><span style="color:var(--c-orange)">o</span><span style="color:var(--c-green)"> </span><span style="color:var(--c-teal)">g</span><span style="color:var(--c-blue)">o</span><span style="color:var(--c-purple)">od</span></div>
+          <div><span class="t">21:06</span> <span class="me">* bjorn waves</span></div>
+          <div><span class="t">21:07</span> <span class="n-op">@lisa</span> <span class="say">grab it: </span><span class="link">miracle.thern.io</span></div>
+        </div>
+        <div class="nicks" aria-hidden="true">
+          <div class="op">~frida</div>
+          <div class="op2">@lisa</div>
+          <div class="v">+bjorn</div>
+          <div>kalle</div>
+          <div>osk</div>
+          <div>tuva</div>
+        </div>
+      </div>
+      <div class="edit"><span class="caret"></span>Type a message, or /help</div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="install">
+      <p class="eyebrow" style="color:var(--spark)">// three lines, then it keeps itself current</p>
+      <h2>Install on Debian &amp; Ubuntu</h2>
+      <p class="sub">From the signed thern.io repository. Once it's added, <b>apt upgrade</b> brings every new build — the client checks for one itself, too.</p>
+      <div class="code" id="code">
+        <button class="copy" id="copy" type="button">copy</button><span class="c"># 1 · trust the signing key</span>
+<span class="cmd">curl -fsSL https://cdn.thern.io/keys/thern-cdn-keyring.gpg \
+  | sudo tee /usr/share/keyrings/thern-cdn-keyring.gpg &gt;/dev/null</span>
+
+<span class="c"># 2 · add the repository</span>
+<span class="cmd">echo "deb [signed-by=/usr/share/keyrings/thern-cdn-keyring.gpg] \
+  https://cdn.thern.io/deb stable main" \
+  | sudo tee /etc/apt/sources.list.d/thern-cdn.list</span>
+
+<span class="c"># 3 · install</span>
+<span class="cmd">sudo apt update &amp;&amp; sudo apt install <b>miracleirc</b></span></div>
+      <p class="after">Then launch <b>Miracle IRC</b> from your menu, or run <b>miracle</b>. It shows up in Software Manager and Update Manager by name.</p>
+    </div>
+  </section>
+
+  <section id="features">
+    <p class="eyebrow">// what's in the box</p>
+    <h2>Built to feel like the real thing.</h2>
+    <p class="sub">Everything an mIRC hand reaches for on the first day — and the modern protocol underneath so today's networks behave.</p>
+    <div class="feats">
+      <div class="feat"><span class="mk" style="background:var(--c-green)"></span><div><h3>The whole colour palette</h3><p>All sixteen classic colours, rendered exactly as mIRC does, plus a theme that is mIRC — black on white, Fixedsys and all.</p></div></div>
+      <div class="feat"><span class="mk" style="background:var(--c-blue)"></span><div><h3>Windows, tree, nick list</h3><p>MDI channel windows, a switch tree down the side, a member list that colours ops, voice and network staff — the layout in your muscle memory.</p></div></div>
+      <div class="feat"><span class="mk" style="background:var(--c-purple)"></span><div><h3>The commands you type</h3><p>/join, /msg, /me, /mode, /op, /kick, /list and the rest — one table drives both the parser and /help, so they never disagree.</p></div></div>
+      <div class="feat"><span class="mk" style="background:var(--c-teal)"></span><div><h3>Modern IRC underneath</h3><p>IRCv3 capability negotiation, TLS with a certificate you can inspect, and an ident helper for the networks that ask.</p></div></div>
+      <div class="feat"><span class="mk" style="background:var(--c-orange)"></span><div><h3>Themes, your way</h3><p>mIRC, plus a clean light and a calm dark — chosen on a Settings page shaped like mIRC's own Options, and remembered next launch.</p></div></div>
+      <div class="feat"><span class="mk" style="background:var(--c-red)"></span><div><h3>Updates that arrive</h3><p>Installed from apt, so it upgrades with the rest of your system. A quiet mark in the status bar tells you when a newer build is out.</p></div></div>
+    </div>
+  </section>
+
+  <section class="palette">
+    <p class="eyebrow">// colour 0 through 15</p>
+    <h2>Every colour you ever typed in anger.</h2>
+    <div class="swatches" aria-hidden="true">
+      <span style="background:#fff;box-shadow:inset 0 0 0 1px #e5e9f2"></span><span style="background:#000"></span>
+      <span style="background:#00007f"></span><span style="background:#009300"></span>
+      <span style="background:#ff0000"></span><span style="background:#7f0000"></span>
+      <span style="background:#9c009c"></span><span style="background:#fc7f00"></span>
+      <span style="background:#ffff00"></span><span style="background:#00fc00"></span>
+      <span style="background:#009393"></span><span style="background:#00ffff"></span>
+      <span style="background:#0000fc"></span><span style="background:#ff00ff"></span>
+      <span style="background:#7f7f7f"></span><span style="background:#d2d2d2"></span>
+    </div>
+    <p class="palnote">Ctrl+K, then a number. Exactly where you left it.</p>
+  </section>
+
+  <section id="roadmap">
+    <p class="eyebrow">// where it is, and where it's going</p>
+    <h2>A client being built in the open.</h2>
+    <div class="road">
+      <div class="step done"><span class="ph"><span class="dot"></span>F0</span><span class="what"><b>Foundation.</b> <span class="s">Project skeleton and the IRC line parser.</span></span></div>
+      <div class="step done"><span class="ph"><span class="dot"></span>F1</span><span class="what"><b>Connection.</b> <span class="s">Session model and the event bus.</span></span></div>
+      <div class="step done"><span class="ph"><span class="dot"></span>F2</span><span class="what"><b>The interface.</b> <span class="s">Windows, scrollback, nick list, edit box.</span></span></div>
+      <div class="step now"><span class="ph"><span class="dot"></span>F3</span><span class="what"><b>Daily driver.</b> <span class="s">Commands, themes, toolbar, capabilities, self-update — where it is now.</span></span></div>
+      <div class="step"><span class="ph"><span class="dot"></span>F4</span><span class="what"><b>DCC &amp; CTCP.</b> <span class="s">File transfers and the classics — lands as v0.1.</span></span></div>
+      <div class="step"><span class="ph"><span class="dot"></span>F5</span><span class="what"><b>The mSL engine.</b> <span class="s">Scripting, the way mIRC users mean it.</span></span></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap fgrid">
+    <div>
+      <p><b>Miracle IRC</b> — an mIRC-shaped IRC client for Linux.<br>
+      A clean-room clone: nothing is decompiled or copied from mIRC. The behaviour is reimplemented from the public protocol specs and mIRC's own docs, and the icons are drawn from scratch. GPL-3.0-or-later.</p>
+    </div>
+    <div>
+      <p><b>Install</b><br>
+      <a href="https://cdn.thern.io/app/miracleirc">Download &amp; apt setup</a><br>
+      <a href="https://cdn.thern.io/deb/">Repository index</a></p>
+    </div>
+    <div>
+      <p><b>Verify signatures</b></p>
+      <p class="gpg">GPG&nbsp; EB77 FD03 224B 4C6D 2F62&nbsp; EEAE 777D 680A 8935 D0E6</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+  document.getElementById('copy').addEventListener('click',function(){
+    var lines=document.getElementById('code').querySelectorAll('.cmd');
+    var t=Array.from(lines).map(function(n){return n.innerText}).join('\n\n');
+    navigator.clipboard.writeText(t).then(()=>{
+      this.textContent='copied';this.classList.add('ok');
+      setTimeout(()=>{this.textContent='copy';this.classList.remove('ok')},1400);
+    });
+  });
+</script>
+</body>
+</html>

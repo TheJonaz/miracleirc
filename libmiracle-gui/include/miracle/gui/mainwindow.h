@@ -10,6 +10,8 @@
 
 #include <vector>
 
+#include "miracle/gui/updatechecker.h"
+
 #include "miracle/eventbus.h"
 #include "miracle/gui/chatwindow.h"
 #include "miracle/gui/theme.h"
@@ -21,6 +23,8 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QLabel;
 class QSslCertificate;
+class QNetworkAccessManager;
+class QNetworkReply;
 class QSslError;
 
 namespace miracle::net {
@@ -161,6 +165,26 @@ private:
     void showHelp(const QString& target);
     void showConnectDialog();
 
+    /// Checks the CDN for a newer build. Called a few seconds after startup
+    /// and never blocks; the reply arrives on a signal.
+    void checkForUpdate();
+
+    /// Puts (or updates) the clickable mark in the status bar. Deliberately
+    /// not a dialog: a new version is worth noticing, not worth interrupting.
+    void showUpdateMark(const UpdateInfo& info);
+
+    /// The status mark was clicked: fetch the .deb, showing progress in the
+    /// mark itself rather than in a window.
+    void startUpdateDownload();
+    void onUpdateDownloadProgress(qint64 received, qint64 total);
+    void onUpdateDownloadFinished(QNetworkReply* reply, const QString& savedPath);
+
+    /// Installs the downloaded package through pkexec, the same road the
+    /// ident page takes for a privileged step, then asks — this once, because
+    /// the user asked to be asked — whether to restart into it.
+    void installUpdate(const QString& debPath);
+    void offerRestart();
+
     /// Asks the user about a certificate that did not validate, remembering
     /// the answer for the rest of the session. Called from the transport
     /// while the handshake is paused, so it must answer before it returns.
@@ -193,6 +217,11 @@ private:
     QLabel* statusNick_ = nullptr;
     QLabel* statusServer_ = nullptr;
     QLabel* statusLag_ = nullptr;
+    QLabel* statusUpdate_ = nullptr;  ///< The update mark; hidden until there is one.
+
+    UpdateChecker* updateChecker_ = nullptr;
+    QNetworkAccessManager* downloadNet_ = nullptr;
+    UpdateInfo pendingUpdate_;  ///< What the mark, if shown, offers to install.
 
     Theme theme_;
     QHash<QString, ChatWindow*> windows_;

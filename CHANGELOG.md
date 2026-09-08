@@ -15,6 +15,13 @@ Working towards 0.1.0, which lands with F4.
 
 ### Added
 
+- **A quiet update check.** A few seconds after start the client asks the CDN
+  whether a newer build exists and, if one does, shows a clickable mark in the
+  status bar — never a popup. Clicking it downloads the package (progress in
+  the mark itself), verifies it against the checksum the manifest names,
+  installs it through `pkexec`, and only then asks the one question worth a
+  dialog: restart now to run it? A client that is current, or that cannot
+  reach the CDN, shows nothing. The channel is `MIRACLE_UPDATE_URL` when set.
 - **A full command set.** The client now understands the everyday mIRC
   commands: `/away` and `/back`, `/kick`, `/mode`, `/op` `/deop` `/voice`
   `/devoice`, `/invite`, `/notice`, `/list`, `/whowas`, `/ctcp`, `/ping`,

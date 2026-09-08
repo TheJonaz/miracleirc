@@ -4,7 +4,7 @@
 # include/ rather than beside their .cpp, and AUTOMOC only finds headers that
 # are either listed here or sit next to a source of the same base name.
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 qt_add_library(miracle-gui STATIC
     src/aboutdialog.cpp
@@ -17,6 +17,7 @@ qt_add_library(miracle-gui STATIC
     src/nicklistview.cpp
     src/settingsdialog.cpp
     src/theme.cpp
+    src/updatechecker.cpp
     include/miracle/gui/aboutdialog.h
     include/miracle/gui/chatview.h
     include/miracle/gui/chatwindow.h
@@ -24,13 +25,14 @@ qt_add_library(miracle-gui STATIC
     include/miracle/gui/inputbox.h
     include/miracle/gui/mainwindow.h
     include/miracle/gui/nicklistview.h
-    include/miracle/gui/settingsdialog.h)
+    include/miracle/gui/settingsdialog.h
+    include/miracle/gui/updatechecker.h)
 
 add_library(Miracle::gui ALIAS miracle-gui)
 
 target_include_directories(miracle-gui PUBLIC include)
 target_link_libraries(miracle-gui
-    PUBLIC miracle miracle-net Qt6::Core Qt6::Gui Qt6::Widgets
+    PUBLIC miracle miracle-net Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
     PRIVATE miracle_qt_warnings)
 
 set_target_properties(miracle-gui PROPERTIES AUTOMOC ON)

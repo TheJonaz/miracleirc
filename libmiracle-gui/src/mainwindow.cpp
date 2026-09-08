@@ -23,11 +23,22 @@
 #include <QTreeWidget>
 #include <QUrl>
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QProcess>
+#include <QTimer>
+
 #include "miracle/gui/aboutdialog.h"
 #include "miracle/gui/connectdialog.h"
 #include "miracle/gui/settingsdialog.h"
+#include "miracle/gui/updatechecker.h"
 #include "miracle/net/connection.h"
 #include "miracle/parser.h"
+#include "miracle/version.h"
 
 namespace miracle::gui {
 namespace {
@@ -42,6 +53,18 @@ FormattedText formatted(const QString& text) {
 
 QString qs(const std::string& text) {
     return QString::fromStdString(text);
+}
+
+/// Where the client looks for news of itself. Compiled in, because it is the
+/// update channel this build belongs to; overridable by MIRACLE_UPDATE_URL so
+/// a test — or a different channel — need not mean a rebuild.
+QUrl updateManifestUrl() {
+    const QByteArray override = qgetenv("MIRACLE_UPDATE_URL");
+    if (!override.isEmpty()) {
+        return QUrl(QString::fromUtf8(override));
+    }
+    return QUrl(QStringLiteral(
+        "https://cdn.thern.io/d/omlIM1SkXy3EFjVhO3W65pVx/latest.json"));
 }
 
 }  // namespace
@@ -93,6 +116,22 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
     // land, including the very first connection diagnostic.
     static_cast<void>(statusWindow());
     setTheme(theme_);
+
+    updateChecker_ = new UpdateChecker(this);
+    downloadNet_ = new QNetworkAccessManager(this);
+    connect(updateChecker_, &UpdateChecker::updateAvailable, this,
+            [this](const UpdateInfo& info) {
+                pendingUpdate_ = info;
+                showUpdateMark(info);
+            });
+    // upToDate and checkFailed are intentionally silent: a background check
+    // that finds nothing, or cannot reach the CDN, is not the user's problem
+    // and has no business drawing the eye. The mark only ever appears; it
+    // never flickers a "no news" of its own.
+
+    // A few seconds after the window is up, off the critical path of getting
+    // connected. Fire-and-forget; the answer arrives on a signal.
+    QTimer::singleShot(4000, this, &MainWindow::checkForUpdate);
 }
 
 MainWindow::~MainWindow() {
@@ -197,6 +236,27 @@ void MainWindow::buildStatusBar() {
     statusNick_ = new QLabel(this);
     statusServer_ = new QLabel(this);
     statusLag_ = new QLabel(this);
+
+    // The update mark lives on the left, where the eye lands last, not among
+    // the permanent widgets on the right that report live connection state.
+    // It is a link label rather than a button so it can carry rich text
+    // (a small triangle, the version) and report a click through
+    // linkActivated without a custom widget — and it stays hidden until there
+    // is news, so an up-to-date client shows nothing at all.
+    statusUpdate_ = new QLabel(this);
+    statusUpdate_->setTextFormat(Qt::RichText);
+    statusUpdate_->setTextInteractionFlags(Qt::LinksAccessibleByMouse |
+                                           Qt::LinksAccessibleByKeyboard);
+    statusUpdate_->setCursor(Qt::PointingHandCursor);
+    statusUpdate_->hide();
+    connect(statusUpdate_, &QLabel::linkActivated, this,
+            [this](const QString& link) {
+                if (link == QLatin1String("update")) {
+                    startUpdateDownload();
+                }
+            });
+
+    statusBar()->addWidget(statusUpdate_);
     statusBar()->addPermanentWidget(statusServer_);
     statusBar()->addPermanentWidget(statusNick_);
     statusBar()->addPermanentWidget(statusLag_);
@@ -1507,6 +1567,175 @@ void MainWindow::showConnectDialog() {
 
     if (dialog.exec() == QDialog::Accepted && !dialog.host().isEmpty()) {
         connectToServer(dialog.host(), dialog.port(), dialog.useTls());
+    }
+}
+
+// --- self-update -----------------------------------------------------------
+
+void MainWindow::checkForUpdate() {
+    updateChecker_->check(updateManifestUrl());
+}
+
+void MainWindow::showUpdateMark(const UpdateInfo& info) {
+    // A quiet mark: a triangle, the word, and the version it would bring. The
+    // colour is the theme's link colour so it reads as something to click,
+    // and the tooltip carries the detail the status line has no room for.
+    statusUpdate_->setText(
+        QStringLiteral("<a href=\"update\" style=\"color:%1;text-decoration:none\">"
+                       "&#9650; %2 %3</a>")
+            .arg(theme_.link.name(), tr("Update to"), info.version));
+    statusUpdate_->setToolTip(
+        tr("Version %1 (%2) is available. Click to download and install.")
+            .arg(info.version, info.build));
+    statusUpdate_->show();
+}
+
+void MainWindow::startUpdateDownload() {
+    if (!pendingUpdate_.url.isValid()) {
+        return;
+    }
+
+    // Once the download starts the mark stops being a button: turning the
+    // link off prevents a second click from starting a parallel download.
+    statusUpdate_->setText(tr("&#9650; Downloading update…"));
+
+    const QString savedPath =
+        QDir(QDir::tempPath()).filePath(pendingUpdate_.url.fileName().isEmpty()
+                                            ? QStringLiteral("miracleirc-update.deb")
+                                            : pendingUpdate_.url.fileName());
+
+    QNetworkRequest request(pendingUpdate_.url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = downloadNet_->get(request);
+
+    connect(reply, &QNetworkReply::downloadProgress, this,
+            &MainWindow::onUpdateDownloadProgress);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, savedPath]() {
+        onUpdateDownloadFinished(reply, savedPath);
+    });
+}
+
+void MainWindow::onUpdateDownloadProgress(qint64 received, qint64 total) {
+    if (total > 0) {
+        statusUpdate_->setText(tr("&#9650; Downloading update… %1%")
+                                   .arg(received * 100 / total));
+    }
+}
+
+void MainWindow::onUpdateDownloadFinished(QNetworkReply* reply,
+                                          const QString& savedPath) {
+    reply->deleteLater();
+
+    if (reply->error() != QNetworkReply::NoError) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Update download failed: %1").arg(reply->errorString()));
+        showUpdateMark(pendingUpdate_);  // restore the clickable mark to retry
+        return;
+    }
+
+    const QByteArray body = reply->readAll();
+
+    // The manifest named a hash; a package that does not match it is not the
+    // package we were promised, and is not installed. This is the one check
+    // that stands between an update channel and running arbitrary bytes.
+    if (!pendingUpdate_.sha256.isEmpty()) {
+        const QString got = QString::fromLatin1(
+            QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
+        if (got != pendingUpdate_.sha256) {
+            appendTo(kStatusKey, LineKind::Error, QString(),
+                     tr("Update rejected: the download did not match its checksum."));
+            showUpdateMark(pendingUpdate_);
+            return;
+        }
+    }
+
+    QFile file(savedPath);
+    if (!file.open(QIODevice::WriteOnly) || file.write(body) != body.size()) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Could not write the downloaded update to %1.").arg(savedPath));
+        showUpdateMark(pendingUpdate_);
+        return;
+    }
+    file.close();
+
+    installUpdate(savedPath);
+}
+
+void MainWindow::installUpdate(const QString& debPath) {
+    statusUpdate_->setText(tr("&#9650; Installing update…"));
+
+    // The same road the ident page takes for a privileged step: pkexec, with
+    // the command it will run shown to the user first.
+    const QString command =
+        QStringLiteral("apt-get install -y --reinstall %1").arg(debPath);
+    appendTo(kStatusKey, LineKind::Server, QString(),
+             tr("Installing: pkexec %1").arg(command));
+
+    auto* process = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    connect(process, &QProcess::finished, this,
+            [this, process, debPath](int code, QProcess::ExitStatus) {
+                const QString output = QString::fromLocal8Bit(process->readAll());
+                process->deleteLater();
+                QFile::remove(debPath);
+                if (code == 0) {
+                    offerRestart();
+                } else {
+                    // 126/127 are pkexec's own "dismissed" and "not authorised".
+                    appendTo(kStatusKey, LineKind::Error, QString(),
+                             tr("Update install failed (exit %1). %2")
+                                 .arg(code)
+                                 .arg(output.trimmed()));
+                    showUpdateMark(pendingUpdate_);
+                }
+            });
+    connect(process, &QProcess::errorOccurred, this,
+            [this, process, debPath](QProcess::ProcessError) {
+                process->deleteLater();
+                appendTo(kStatusKey, LineKind::Error, QString(),
+                         tr("Could not run pkexec. The package is at %1; install it "
+                            "yourself with: sudo apt install %1")
+                             .arg(debPath));
+                showUpdateMark(pendingUpdate_);
+            });
+
+    process->start(QStringLiteral("pkexec"),
+                   {QStringLiteral("apt-get"), QStringLiteral("install"),
+                    QStringLiteral("-y"), QStringLiteral("--reinstall"), debPath});
+}
+
+void MainWindow::offerRestart() {
+    statusUpdate_->hide();
+
+    // The one place a window is right: the user asked to be asked. Not asked
+    // whether there is an update — that was a mark — but whether to restart
+    // now that a new version is installed, which is a real either/or with
+    // consequences for whatever they are in the middle of.
+    const auto choice = QMessageBox::question(
+        this, tr("Update installed"),
+        tr("Version %1 has been installed. Restart MiracleIRC now to run it?")
+            .arg(pendingUpdate_.version),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+
+    if (choice != QMessageBox::Yes) {
+        return;  // they will get the new version next time they start it
+    }
+
+    // Relaunch the installed binary, then close. startDetached first, so that
+    // a failure to spawn leaves the running client up rather than closing it
+    // into nothing.
+    const QString program = QCoreApplication::applicationFilePath();
+    if (QProcess::startDetached(program, {})) {
+        quitting_ = true;
+        if (connection_.isConnected()) {
+            session_.quit("MiracleIRC");
+        }
+        close();
+    } else {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Could not restart automatically — quit and start MiracleIRC "
+                    "again to run the new version."));
     }
 }
 

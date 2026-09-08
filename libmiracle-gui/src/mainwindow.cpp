@@ -94,16 +94,17 @@ QIcon toolIcon(const QString& name) {
     return icon;
 }
 
-/// Where the client looks for news of itself. Compiled in, because it is the
-/// update channel this build belongs to; overridable by MIRACLE_UPDATE_URL so
-/// a test — or a different channel — need not mean a rebuild.
+/// Where the client looks for news of itself: the apt repository's own
+/// Packages index — the same file apt reads — so the version it compares
+/// against is exactly the one published, with nothing to keep in sync.
+/// Overridable by MIRACLE_UPDATE_URL for a test or a different channel.
 QUrl updateManifestUrl() {
     const QByteArray override = qgetenv("MIRACLE_UPDATE_URL");
     if (!override.isEmpty()) {
         return QUrl(QString::fromUtf8(override));
     }
     return QUrl(QStringLiteral(
-        "https://cdn.thern.io/d/omlIM1SkXy3EFjVhO3W65pVx/latest.json"));
+        "https://cdn.thern.io/deb/dists/stable/main/binary-amd64/Packages"));
 }
 
 }  // namespace
@@ -1886,9 +1887,15 @@ void MainWindow::showUpdateMark(const UpdateInfo& info) {
         QStringLiteral("<a href=\"update\" style=\"color:%1;text-decoration:none\">"
                        "&#9650; %2</a>")
             .arg(theme_.link.name(), tr("Update %1").arg(kDisplayName)));
+    // The apt index carries no git hash, so the build is usually empty now;
+    // the dated version already identifies it, so only add the build when
+    // there is one.
+    const QString named = info.build.isEmpty()
+                              ? QStringLiteral("%1 %2").arg(kDisplayName, info.version)
+                              : QStringLiteral("%1 %2 (%3)")
+                                    .arg(kDisplayName, info.version, info.build);
     statusUpdate_->setToolTip(
-        tr("%1 %2 (%3) is available. Click to download and install.")
-            .arg(kDisplayName, info.version, info.build));
+        tr("%1 is available. Click to download and install.").arg(named));
     statusUpdate_->show();
 }
 

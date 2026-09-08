@@ -3,43 +3,110 @@
 #include "miracle/gui/settingsdialog.h"
 
 #include <QDialogButtonBox>
+#include <QDesktopServices>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QTabWidget>
+#include <QStackedWidget>
+#include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace miracle::gui {
 
 SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme)
-    : QDialog(parent) {
+    : QDialog(parent), initialTheme_(currentTheme) {
     setWindowTitle(tr("Settings"));
 
-    auto* tabs = new QTabWidget(this);
-    tabs->addTab(buildThemesTab(currentTheme), tr("Themes"));
-    tabs->addTab(buildIdentTab(), tr("Ident"));
+    // The pages, in a stack the category tree switches between.
+    stack_ = new QStackedWidget(this);
+    QWidget* themesPage = buildThemesPage(currentTheme);
+    QWidget* identPage = buildIdentPage();
+    stack_->addWidget(themesPage);
+    stack_->addWidget(identPage);
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    // The category tree on the left, grouped the way mIRC groups these: the
+    // ident daemon lives under Connect, the colours under Display.
+    auto* tree = new QTreeWidget(this);
+    tree->setHeaderHidden(true);
+    tree->setColumnCount(1);
+    tree->setFixedWidth(150);
+    tree->setRootIsDecorated(true);
+
+    auto* connectNode = new QTreeWidgetItem(tree, {tr("Connect")});
+    auto* identItem = new QTreeWidgetItem(connectNode, {tr("Identd")});
+    identItem->setData(0, Qt::UserRole, stack_->indexOf(identPage));
+
+    auto* displayNode = new QTreeWidgetItem(tree, {tr("Display")});
+    auto* themesItem = new QTreeWidgetItem(displayNode, {tr("Themes")});
+    themesItem->setData(0, Qt::UserRole, stack_->indexOf(themesPage));
+
+    tree->expandAll();
+    connect(tree, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem* item, QTreeWidgetItem*) {
+                if (item == nullptr) {
+                    return;
+                }
+                const QVariant page = item->data(0, Qt::UserRole);
+                if (page.isValid()) {
+                    stack_->setCurrentIndex(page.toInt());
+                } else if (item->childCount() > 0) {
+                    // A category header: show its first page rather than a blank.
+                    item->setExpanded(true);
+                    const QVariant first = item->child(0)->data(0, Qt::UserRole);
+                    if (first.isValid()) {
+                        stack_->setCurrentIndex(first.toInt());
+                    }
+                }
+            });
+    tree->setCurrentItem(themesItem);  // open on Themes
+
+    auto* categoryLabel = new QLabel(tr("Category:"), this);
+    auto* leftColumn = new QVBoxLayout;
+    leftColumn->setContentsMargins(0, 0, 0, 0);
+    leftColumn->addWidget(categoryLabel);
+    leftColumn->addWidget(tree, 1);
+
+    auto* body = new QHBoxLayout;
+    body->addLayout(leftColumn);
+    body->addWidget(stack_, 1);
+
+    // OK / Cancel / Help, as mIRC has them. OK keeps a live theme change;
+    // Cancel puts the theme back to what it was when the dialog opened.
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Help, this);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &SettingsDialog::cancel);
+    connect(buttons, &QDialogButtonBox::helpRequested, this, []() {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://miracle.thern.io")));
+    });
 
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(tabs);
+    layout->addLayout(body, 1);
     layout->addWidget(buttons);
-    setMinimumWidth(520);
+    resize(560, 440);
 
     refresh();
 }
 
-QWidget* SettingsDialog::buildThemesTab(const QString& currentTheme) {
-    auto* tab = new QWidget(this);
+void SettingsDialog::cancel() {
+    // Undo a theme picked live in this session, then close.
+    emit themeChosen(initialTheme_);
+    reject();
+}
 
+QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
+    auto* page = new QWidget(this);
+
+    auto* group = new QGroupBox(tr("Theme"), page);
     auto* blurb = new QLabel(
         tr("The colours of the chat and the member list. mIRC is black on white with "
            "the classic sixteen; Dark and Light are this client's own."),
-        tab);
+        group);
     blurb->setWordWrap(true);
 
     // Ordered pairs so the choice persisted as a short name maps back to a
@@ -54,12 +121,11 @@ QWidget* SettingsDialog::buildThemesTab(const QString& currentTheme) {
         {QStringLiteral("mirc"), tr("mIRC")},
     };
 
-    auto* layout = new QVBoxLayout(tab);
-    layout->addWidget(blurb);
-    layout->addSpacing(6);
-
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addSpacing(6);
     for (const Choice& choice : kChoices) {
-        auto* button = new QRadioButton(choice.label, tab);
+        auto* button = new QRadioButton(choice.label, group);
         button->setChecked(choice.id == currentTheme);
         const QString id = choice.id;
         connect(button, &QRadioButton::toggled, this, [this, id](bool on) {
@@ -67,37 +133,41 @@ QWidget* SettingsDialog::buildThemesTab(const QString& currentTheme) {
                 emit themeChosen(id);
             }
         });
-        layout->addWidget(button);
+        groupLayout->addWidget(button);
     }
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
     layout->addStretch();
-    return tab;
+    return page;
 }
 
-QWidget* SettingsDialog::buildIdentTab() {
-    auto* tab = new QWidget(this);
+QWidget* SettingsDialog::buildIdentPage() {
+    auto* page = new QWidget(this);
+    auto* group = new QGroupBox(tr("Ident (RFC 1413)"), page);
 
     auto* blurb = new QLabel(
         tr("Most IRC networks ask port 113 who is connecting, and prefix your user name "
            "with ~ when nothing answers. The answer comes from a system daemon rather "
            "than from MiracleIRC, because port 113 is privileged and a chat client "
            "should not be."),
-        tab);
+        group);
     blurb->setWordWrap(true);
 
-    summary_ = new QLabel(tab);
+    summary_ = new QLabel(group);
     summary_->setTextFormat(Qt::RichText);
-    detail_ = new QLabel(tab);
+    detail_ = new QLabel(group);
     detail_->setEnabled(false);
     detail_->setWordWrap(true);
     detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    progress_ = new QLabel(tab);
+    progress_ = new QLabel(group);
     progress_->setWordWrap(true);
     progress_->hide();
 
-    enable_ = new QPushButton(tab);
-    install_ = new QPushButton(tr("Install oidentd..."), tab);
-    refresh_ = new QPushButton(tr("Re-check"), tab);
+    enable_ = new QPushButton(group);
+    install_ = new QPushButton(tr("Install oidentd..."), group);
+    refresh_ = new QPushButton(tr("Re-check"), group);
 
     connect(refresh_, &QPushButton::clicked, this, &SettingsDialog::refresh);
     connect(enable_, &QPushButton::clicked, this, [this]() {
@@ -116,16 +186,19 @@ QWidget* SettingsDialog::buildIdentTab() {
     buttonRow->addWidget(refresh_);
     buttonRow->addStretch();
 
-    auto* layout = new QVBoxLayout(tab);
-    layout->addWidget(blurb);
-    layout->addSpacing(6);
-    layout->addWidget(summary_);
-    layout->addWidget(detail_);
-    layout->addWidget(progress_);
-    layout->addSpacing(4);
-    layout->addLayout(buttonRow);
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addSpacing(6);
+    groupLayout->addWidget(summary_);
+    groupLayout->addWidget(detail_);
+    groupLayout->addWidget(progress_);
+    groupLayout->addSpacing(4);
+    groupLayout->addLayout(buttonRow);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
     layout->addStretch();
-    return tab;
+    return page;
 }
 
 void SettingsDialog::refresh() {

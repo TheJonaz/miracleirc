@@ -9,15 +9,18 @@
 class QLabel;
 class QProcess;
 class QPushButton;
+class QStackedWidget;
 
 namespace miracle::gui {
 
-/// View → Settings. Tabbed: an Ident page and a Themes page.
+/// View → Settings, laid out like mIRC's Options: a category tree on the
+/// left, the selected page on the right, and OK / Cancel / Help along the
+/// bottom.
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    /// `currentTheme` ("dark", "light" or "mirc") preselects the Themes tab.
+    /// `currentTheme` ("dark", "light" or "mirc") preselects the Themes page.
     explicit SettingsDialog(QWidget* parent = nullptr,
                             const QString& currentTheme = QStringLiteral("dark"));
 
@@ -27,8 +30,11 @@ signals:
     void themeChosen(const QString& name);
 
 private:
-    [[nodiscard]] QWidget* buildIdentTab();
-    [[nodiscard]] QWidget* buildThemesTab(const QString& currentTheme);
+    [[nodiscard]] QWidget* buildIdentPage();
+    [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme);
+
+    /// Cancel undoes a live theme change; OK keeps it.
+    void cancel();
 
     void refresh();
     /// Runs a privileged command through pkexec and refreshes when it ends.
@@ -37,6 +43,8 @@ private:
     void runPrivileged(const QStringList& command, const QString& runningText);
 
     IdentdStatus status_;
+    QStackedWidget* stack_ = nullptr;
+    QString initialTheme_;  ///< The theme when the dialog opened, for Cancel.
 
     QLabel* summary_ = nullptr;
     QLabel* detail_ = nullptr;

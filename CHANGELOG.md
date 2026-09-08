@@ -71,6 +71,17 @@ Working towards 0.1.0, which lands with F4.
 
 ### Changed
 
+- **Settings is laid out like mIRC's Options**: a category tree on the left
+  (Identd under Connect, Themes under Display), the page on the right, and
+  OK / Cancel / Help along the bottom — Cancel undoes a theme picked live.
+- **The mIRC theme uses Fixedsys at 9pt**, mIRC's own default, with a
+  fixed-pitch fallback where Fixedsys is not installed. Dark and Light keep
+  the system's monospace face.
+- **The update check reads the apt repository's Packages index** — the same
+  source apt uses — instead of a hand-maintained manifest, so it can no
+  longer drift out of sync, and it offers an update only for a genuinely newer
+  version (a higher release, or the same one built later), never a merely
+  different or older build.
 - **The last server is remembered**, so Connect reconnects to it straight
   away instead of asking again; File → Connect… still changes it.
 - **The edit box keeps the focus.** Switching windows, or clicking in one,

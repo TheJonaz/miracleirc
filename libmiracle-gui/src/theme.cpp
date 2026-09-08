@@ -22,6 +22,20 @@ QFont defaultChatFont() {
     return font;
 }
 
+QFont mircFont() {
+    // Fixedsys at 9pt — mIRC's own default. It ships with Windows and Wine and
+    // is rarely on a Linux box, so a fixed-pitch fallback chain stands behind
+    // it, and the TypeWriter hint makes even an unknown family resolve to a
+    // monospace face rather than a proportional one.
+    QFont font;
+    font.setFamilies({QStringLiteral("Fixedsys"), QStringLiteral("Consolas"),
+                      QStringLiteral("DejaVu Sans Mono"), QStringLiteral("monospace")});
+    font.setStyleHint(QFont::TypeWriter);
+    font.setFixedPitch(true);
+    font.setPointSize(9);
+    return font;
+}
+
 }  // namespace
 
 QColor Theme::resolve(const Color& color, bool isBackground) const {
@@ -152,7 +166,7 @@ Theme Theme::mirc() {
     theme.link       = QColor(0x00, 0x00, 0x7F);
     theme.error      = QColor(0xFF, 0x00, 0x00);
 
-    theme.font = defaultChatFont();
+    theme.font = mircFont();  // Fixedsys 9, mIRC's own default
     return theme;
 }
 

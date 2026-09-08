@@ -8,6 +8,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 qt_add_library(miracle-gui STATIC
     src/aboutdialog.cpp
+    src/channellistdialog.cpp
     src/chatview.cpp
     src/chatwindow.cpp
     src/connectdialog.cpp
@@ -19,6 +20,7 @@ qt_add_library(miracle-gui STATIC
     src/theme.cpp
     src/updatechecker.cpp
     include/miracle/gui/aboutdialog.h
+    include/miracle/gui/channellistdialog.h
     include/miracle/gui/chatview.h
     include/miracle/gui/chatwindow.h
     include/miracle/gui/connectdialog.h

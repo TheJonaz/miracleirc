@@ -37,6 +37,7 @@
 #include <QTimer>
 
 #include "miracle/gui/aboutdialog.h"
+#include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
 #include "miracle/gui/settingsdialog.h"
 #include "miracle/gui/updatechecker.h"
@@ -62,9 +63,12 @@ const QString kDisplayName = QStringLiteral("Miracle IRC");
 /// client and its version and points at its home, the small signature an IRC
 /// client leaves in the channels it departs. A `/quit <reason>` overrides it.
 std::string defaultQuitMessage() {
+    // The short version, without the build date: a QUIT line is read by a
+    // whole channel, and the date stamp there is noise.
     return QStringLiteral("%1 %2 - https://miracle.thern.io")
         .arg(kDisplayName,
-             QString::fromUtf8(kVersion.data(), static_cast<qsizetype>(kVersion.size())))
+             QString::fromUtf8(kVersionShort.data(),
+                               static_cast<qsizetype>(kVersionShort.size())))
         .toStdString();
 }
 
@@ -119,6 +123,18 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
     mdi_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     mdi_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
+    // Whenever a window becomes the active one — by clicking it, the tree, or
+    // a keyboard switch — the edit box takes focus, so a switch always leaves
+    // the caret where the user is about to type.
+    connect(mdi_, &QMdiArea::subWindowActivated, this, [](QMdiSubWindow* sub) {
+        if (sub == nullptr) {
+            return;
+        }
+        if (auto* window = qobject_cast<ChatWindow*>(sub->widget())) {
+            window->focusInput();
+        }
+    });
+
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     buildTree();
     splitter->addWidget(tree_);
@@ -167,6 +183,23 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
     // A few seconds after the window is up, off the critical path of getting
     // connected. Fire-and-forget; the answer arrives on a signal.
     QTimer::singleShot(4000, this, &MainWindow::checkForUpdate);
+
+    // The theme chosen last time, restored. A --light/--mirc flag on the
+    // command line still overrides this afterwards, in main().
+    QSettings settings;
+    if (settings.contains(QStringLiteral("theme"))) {
+        applyThemeNamed(settings.value(QStringLiteral("theme")).toString());
+    }
+
+    // The last server we connected to, if there is one, so Connect can go
+    // straight there.
+    if (settings.contains(QStringLiteral("server/host"))) {
+        lastHost_ = settings.value(QStringLiteral("server/host")).toString();
+        lastPort_ = static_cast<std::uint16_t>(
+            settings.value(QStringLiteral("server/port"), lastPort_).toUInt());
+        lastUseTls_ = settings.value(QStringLiteral("server/tls"), lastUseTls_).toBool();
+        hasSavedServer_ = !lastHost_.isEmpty();
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -205,18 +238,14 @@ void MainWindow::buildMenus() {
     connect(quit, &QAction::triggered, this, &QWidget::close);
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
-    connect(view->addAction(tr("&Dark Theme")), &QAction::triggered, this,
-            [this]() { setTheme(Theme::dark()); });
-    connect(view->addAction(tr("&Light Theme")), &QAction::triggered, this,
-            [this]() { setTheme(Theme::light()); });
-    connect(view->addAction(tr("&mIRC Theme")), &QAction::triggered, this,
-            [this]() { setTheme(Theme::mirc()); });
-    view->addSeparator();
     QAction* settings = view->addAction(tr("&Settings..."));
     settings->setShortcut(QKeySequence::Preferences);
     settings->setMenuRole(QAction::PreferencesRole);
     connect(settings, &QAction::triggered, this, [this]() {
-        SettingsDialog dialog(this);
+        // Themes live on a tab in here now, not in this menu. The dialog opens
+        // on the current theme and applies a new pick live behind itself.
+        SettingsDialog dialog(this, themeName_);
+        connect(&dialog, &SettingsDialog::themeChosen, this, &MainWindow::applyThemeNamed);
         dialog.exec();
     });
 
@@ -312,6 +341,10 @@ void MainWindow::toggleConnection() {
         // not the app closing, only the link dropping.
         session_.quit(defaultQuitMessage());
         connection_.disconnectFromServer();
+    } else if (hasSavedServer_) {
+        // Straight to the last server, the way mIRC's lightning reconnects.
+        // File → Connect… is still there to change it.
+        connectToServer(lastHost_, lastPort_, lastUseTls_);
     } else {
         showConnectDialog();
     }
@@ -323,7 +356,17 @@ void MainWindow::requestChannelList() {
                  tr("Not connected — /list needs a server."));
         return;
     }
-    activateWindow(statusWindow());
+    if (channelList_ == nullptr) {
+        channelList_ = new ChannelListDialog(this);
+        connect(channelList_, &ChannelListDialog::joinRequested, this,
+                [this](const QString& channel) { session_.join(channel.toStdString()); });
+    }
+    // While this window is open, the LIST reply fills it instead of the status
+    // window (see showListNumeric).
+    channelList_->beginList();
+    channelList_->show();
+    channelList_->raise();
+    channelList_->activateWindow();
     session_.sendCommand("LIST", {});
 }
 
@@ -356,6 +399,22 @@ void MainWindow::buildStatusBar() {
     statusBar()->addPermanentWidget(statusNick_);
     statusBar()->addPermanentWidget(statusLag_);
     updateStatusBar();
+}
+
+Theme MainWindow::themeByName(const QString& name) {
+    if (name == QStringLiteral("light")) {
+        return Theme::light();
+    }
+    if (name == QStringLiteral("mirc")) {
+        return Theme::mirc();
+    }
+    return Theme::dark();
+}
+
+void MainWindow::applyThemeNamed(const QString& name) {
+    themeName_ = name;
+    QSettings().setValue(QStringLiteral("theme"), name);
+    setTheme(themeByName(name));
 }
 
 void MainWindow::setTheme(Theme theme) {
@@ -587,11 +646,20 @@ void MainWindow::onEvent(const Event& event) {
 
             } else if constexpr (std::is_same_v<T, Joined>) {
                 if (e.self) {
+                    // Our own arrival: a datestamp is more use than our own
+                    // nick and host, which we already know.
                     activateWindow(openWindow(qs(e.channel), WindowKind::Channel));
+                    appendTo(qs(e.channel), LineKind::Join, QString(),
+                         tr("Joined %1 at %2")
+                             .arg(qs(e.channel),
+                                  QDateTime::currentDateTime().toString(
+                                      QStringLiteral("yyyy-MM-dd HH:mm"))));
+                } else {
+                    // Someone else: their nick is the news; the user@host is
+                    // noise on the join line and stays out of it.
+                    appendTo(qs(e.channel), LineKind::Join, QString(),
+                         tr("%1 has joined %2").arg(qs(e.who.nick), qs(e.channel)));
                 }
-                appendTo(qs(e.channel), LineKind::Join, QString(),
-                     tr("%1 (%2@%3) has joined %4")
-                         .arg(qs(e.who.nick), qs(e.who.user), qs(e.who.host), qs(e.channel)));
                 refreshUsers(qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Parted>) {
@@ -1400,8 +1468,15 @@ bool MainWindow::showListNumeric(int code, const QString& text,
     // than the trailing text. The generic fallback prints only the trailing
     // text, which for a LIST reply is the topic with the channel name and the
     // member count thrown away — an answer to a question nobody asked.
+    // When the channel-list window is open, LIST replies fill it rather than
+    // scrolling past in the status window.
+    const bool toDialog = channelList_ != nullptr && channelList_->isVisible();
+
     switch (code) {
         case 321:  // RPL_LISTSTART
+            if (toDialog) {
+                return true;  // the window showed its own "loading" already
+            }
             appendTo(kStatusKey, LineKind::Server, QString(), tr("Channel list:"));
             return true;
 
@@ -1411,6 +1486,10 @@ bool MainWindow::showListNumeric(int code, const QString& text,
             }
             const QString channel = params.at(1);
             const QString users = params.at(2);
+            if (toDialog) {
+                channelList_->addChannel(channel, users.toInt(), text);
+                return true;
+            }
             if (text.isEmpty()) {
                 appendTo(kStatusKey, LineKind::Server, QString(),
                          tr("%1 (%2)").arg(channel, users));
@@ -1422,8 +1501,31 @@ bool MainWindow::showListNumeric(int code, const QString& text,
         }
 
         case 323:  // RPL_LISTEND
+            if (toDialog) {
+                channelList_->endList();
+                return true;
+            }
             appendTo(kStatusKey, LineKind::Server, QString(), tr("End of channel list."));
             return true;
+
+        case 333: {  // RPL_TOPICWHOTIME: <me> <channel> <setter> <settime>
+            // The companion to 332: 332 carries the topic, this says who set
+            // it and when. Shown on its own line under the topic, so the two
+            // read as topic-then-attribution.
+            if (params.size() < 4) {
+                return false;
+            }
+            const QString channel = params.at(1);
+            const QString setter = params.at(2).section(QLatin1Char('!'), 0, 0);
+            const qint64 when = params.at(3).toLongLong();
+            const QString stamp =
+                when > 0 ? QDateTime::fromSecsSinceEpoch(when).toString(
+                               QStringLiteral("yyyy-MM-dd HH:mm"))
+                         : tr("an unknown time");
+            appendTo(channel, LineKind::Topic, QString(),
+                     tr("Set by %1 on %2").arg(setter, stamp));
+            return true;
+        }
 
         case 341: {  // RPL_INVITING: <me> <nick> <channel>, no trailing text at all
             if (params.size() < 3) {
@@ -1593,6 +1695,15 @@ void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool u
     lastHost_ = host;
     lastPort_ = port;
     lastUseTls_ = useTls;
+    hasSavedServer_ = true;
+
+    // Remembered across runs: the next launch's Connect goes straight here
+    // without asking again. Only host, port and TLS — never the "trust an
+    // invalid certificate" decision, which must be made afresh each time.
+    QSettings settings;
+    settings.setValue(QStringLiteral("server/host"), host);
+    settings.setValue(QStringLiteral("server/port"), port);
+    settings.setValue(QStringLiteral("server/tls"), useTls);
 
     connection_.setAllowInvalidCertificates(allowInvalidCertificates);
     connection_.connectToServer(host, port, useTls);

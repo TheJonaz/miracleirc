@@ -82,6 +82,9 @@ public slots:
 signals:
     void linkActivated(const QString& target);
     void linkHovered(const QString& target);
+    /// A plain click that selected nothing — the cue to put the caret back in
+    /// the edit box, so clicking the scrollback never strands it here.
+    void clicked();
 
 protected:
     void paintEvent(QPaintEvent* event) override;

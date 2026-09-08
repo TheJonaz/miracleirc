@@ -52,6 +52,7 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
         emit inputSubmitted(target_, text);
     });
     connect(chatView_, &ChatView::linkActivated, this, &ChatWindow::linkActivated);
+    connect(chatView_, &ChatView::clicked, this, &ChatWindow::focusInput);
 
     setFocusProxy(input_);
 }

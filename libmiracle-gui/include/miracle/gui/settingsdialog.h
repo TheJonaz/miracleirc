@@ -12,18 +12,24 @@ class QPushButton;
 
 namespace miracle::gui {
 
-/// View → Settings.
-///
-/// One page so far, because there is one thing here worth a setting that the
-/// command line cannot already say. It is laid out as a page in a list so
-/// that the second one does not require rearranging the first.
+/// View → Settings. Tabbed: an Ident page and a Themes page.
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(QWidget* parent = nullptr);
+    /// `currentTheme` ("dark", "light" or "mirc") preselects the Themes tab.
+    explicit SettingsDialog(QWidget* parent = nullptr,
+                            const QString& currentTheme = QStringLiteral("dark"));
+
+signals:
+    /// Emitted live when a theme is picked, so the window can apply it behind
+    /// the still-open dialog.
+    void themeChosen(const QString& name);
 
 private:
+    [[nodiscard]] QWidget* buildIdentTab();
+    [[nodiscard]] QWidget* buildThemesTab(const QString& currentTheme);
+
     void refresh();
     /// Runs a privileged command through pkexec and refreshes when it ends.
     /// The dialog stays usable while it runs: apt can take a minute, and a

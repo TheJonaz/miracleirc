@@ -70,11 +70,14 @@ int main(int argc, char** argv) {
     miracle::net::Connection connection(bus, session);
     miracle::gui::MainWindow window(bus, session, connection);
 
+    // applyThemeNamed, not setTheme, so the flag also updates the remembered
+    // choice — the Settings dialog then shows the theme that is actually on
+    // screen, and it carries to the next launch.
     if (parser.isSet(lightOption)) {
-        window.setTheme(miracle::gui::Theme::light());
+        window.applyThemeNamed(QStringLiteral("light"));
     }
     if (parser.isSet(mircOption)) {
-        window.setTheme(miracle::gui::Theme::mirc());
+        window.applyThemeNamed(QStringLiteral("mirc"));
     }
     if (!parser.value(channelOption).isEmpty()) {
         window.autoJoin(parser.value(channelOption));

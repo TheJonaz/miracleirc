@@ -15,6 +15,11 @@ Working towards 0.1.0, which lands with F4.
 
 ### Added
 
+- **A channel-list window.** The Channel list button now opens a proper
+  window — filterable by name or topic, sortable, busiest first — that a
+  `/list` fills as its replies stream in; double-click a row to join. It is
+  modeless, so the reply can arrive and be browsed without freezing the
+  client.
 - **AppStream metadata**, so Software Manager and GNOME Software list the app
   as **Miracle IRC** with its summary and description, tied to the desktop
   entry and the `miracleirc` package.
@@ -66,6 +71,23 @@ Working towards 0.1.0, which lands with F4.
 
 ### Changed
 
+- **The last server is remembered**, so Connect reconnects to it straight
+  away instead of asking again; File → Connect… still changes it.
+- **The edit box keeps the focus.** Switching windows, or clicking in one,
+  leaves the caret in the edit box ready to type; a click that draws no
+  selection in the scrollback returns focus there rather than stranding it.
+- **Themes moved into Settings**, on their own tab, and the chosen one is
+  remembered across launches. They are no longer loose in the View menu.
+- **Joining a channel reads more plainly.** Your own join is now
+  "Joined #channel at <date time>" rather than your nick and host, which you
+  already know; the topic shows on one line with who set it, and when, on the
+  next.
+- **The member list is coloured by rank** (in every theme, and black-on-white
+  in the mIRC one): a plain member is the window's foreground — black under
+  mIRC — voice is blue, op and halfop are green, and the operator/service
+  ranks a network hands out, owner and admin, are purple.
+- **The QUIT signature uses the short version** — `Miracle IRC 0.1.0-dev - …`
+  — without the build date, which is noise on a line a whole channel reads.
 - **The application presents itself as "Miracle IRC"** — spaced and
   capitalised — wherever it speaks for itself: the in-app update mark and
   restart prompt, the desktop entry's name, and the lead of the package

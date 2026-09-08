@@ -41,6 +41,15 @@ struct Theme {
     QColor link;
     QColor ownNick;
     QColor otherNick;
+
+    /// Member-list colours by rank. A plain member is drawn in `foreground`;
+    /// these three lift the ones who are not. `nickOper` is for the ranks a
+    /// network hands its operators and services — owner and admin — which is
+    /// as close as the member list can come to "an IRC operator".
+    QColor nickOp;
+    QColor nickVoice;
+    QColor nickOper;
+
     QColor join;
     QColor part;
     QColor notice;

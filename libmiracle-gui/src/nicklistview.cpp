@@ -52,7 +52,24 @@ void NickListView::setUsers(const std::vector<User>& users, const PrefixMap& pre
             bold.setBold(true);
             item->setFont(bold);
         }
-        item->setForeground(highest != '\0' ? theme_.ownNick : theme_.foreground);
+        // Colour by rank. The mode letter behind the prefix says which rank
+        // it is regardless of the character a given network chose for it:
+        // owner and admin (q, a) are the operator/service tier and go purple;
+        // op and halfop (o, h) are green; voice (v) is blue; a plain member
+        // takes the window's own foreground, which is black in the mIRC
+        // theme — the "not op, not voice" case.
+        QColor colour = theme_.foreground;
+        if (highest != '\0') {
+            switch (prefixes.modeForPrefix(highest)) {
+                case 'q':
+                case 'a': colour = theme_.nickOper; break;
+                case 'o':
+                case 'h': colour = theme_.nickOp; break;
+                case 'v': colour = theme_.nickVoice; break;
+                default:  colour = theme_.nickOp; break;  // an unknown elevated prefix
+            }
+        }
+        item->setForeground(colour);
         nicks_.append(nick);
 
         if (nick == previous) {

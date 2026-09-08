@@ -8,37 +8,96 @@
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 namespace miracle::gui {
 
-SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
+SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme)
+    : QDialog(parent) {
     setWindowTitle(tr("Settings"));
 
-    auto* group = new QGroupBox(tr("Ident (RFC 1413)"), this);
+    auto* tabs = new QTabWidget(this);
+    tabs->addTab(buildThemesTab(currentTheme), tr("Themes"));
+    tabs->addTab(buildIdentTab(), tr("Ident"));
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(tabs);
+    layout->addWidget(buttons);
+    setMinimumWidth(520);
+
+    refresh();
+}
+
+QWidget* SettingsDialog::buildThemesTab(const QString& currentTheme) {
+    auto* tab = new QWidget(this);
+
+    auto* blurb = new QLabel(
+        tr("The colours of the chat and the member list. mIRC is black on white with "
+           "the classic sixteen; Dark and Light are this client's own."),
+        tab);
+    blurb->setWordWrap(true);
+
+    // Ordered pairs so the choice persisted as a short name maps back to a
+    // button, and the label a person reads sits next to it.
+    struct Choice {
+        QString id;
+        QString label;
+    };
+    static const Choice kChoices[] = {
+        {QStringLiteral("dark"), tr("Dark")},
+        {QStringLiteral("light"), tr("Light")},
+        {QStringLiteral("mirc"), tr("mIRC")},
+    };
+
+    auto* layout = new QVBoxLayout(tab);
+    layout->addWidget(blurb);
+    layout->addSpacing(6);
+
+    for (const Choice& choice : kChoices) {
+        auto* button = new QRadioButton(choice.label, tab);
+        button->setChecked(choice.id == currentTheme);
+        const QString id = choice.id;
+        connect(button, &QRadioButton::toggled, this, [this, id](bool on) {
+            if (on) {
+                emit themeChosen(id);
+            }
+        });
+        layout->addWidget(button);
+    }
+    layout->addStretch();
+    return tab;
+}
+
+QWidget* SettingsDialog::buildIdentTab() {
+    auto* tab = new QWidget(this);
 
     auto* blurb = new QLabel(
         tr("Most IRC networks ask port 113 who is connecting, and prefix your user name "
            "with ~ when nothing answers. The answer comes from a system daemon rather "
            "than from MiracleIRC, because port 113 is privileged and a chat client "
            "should not be."),
-        group);
+        tab);
     blurb->setWordWrap(true);
 
-    summary_ = new QLabel(group);
+    summary_ = new QLabel(tab);
     summary_->setTextFormat(Qt::RichText);
-    detail_ = new QLabel(group);
+    detail_ = new QLabel(tab);
     detail_->setEnabled(false);
     detail_->setWordWrap(true);
     detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    progress_ = new QLabel(group);
+    progress_ = new QLabel(tab);
     progress_->setWordWrap(true);
     progress_->hide();
 
-    enable_ = new QPushButton(group);
-    install_ = new QPushButton(tr("Install oidentd..."), group);
-    refresh_ = new QPushButton(tr("Re-check"), group);
+    enable_ = new QPushButton(tab);
+    install_ = new QPushButton(tr("Install oidentd..."), tab);
+    refresh_ = new QPushButton(tr("Re-check"), tab);
 
     connect(refresh_, &QPushButton::clicked, this, &SettingsDialog::refresh);
     connect(enable_, &QPushButton::clicked, this, [this]() {
@@ -57,25 +116,16 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     buttonRow->addWidget(refresh_);
     buttonRow->addStretch();
 
-    auto* groupLayout = new QVBoxLayout(group);
-    groupLayout->addWidget(blurb);
-    groupLayout->addSpacing(6);
-    groupLayout->addWidget(summary_);
-    groupLayout->addWidget(detail_);
-    groupLayout->addWidget(progress_);
-    groupLayout->addSpacing(4);
-    groupLayout->addLayout(buttonRow);
-
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-
-    auto* layout = new QVBoxLayout(this);
-    layout->addWidget(group);
+    auto* layout = new QVBoxLayout(tab);
+    layout->addWidget(blurb);
+    layout->addSpacing(6);
+    layout->addWidget(summary_);
+    layout->addWidget(detail_);
+    layout->addWidget(progress_);
+    layout->addSpacing(4);
+    layout->addLayout(buttonRow);
     layout->addStretch();
-    layout->addWidget(buttons);
-    setMinimumWidth(520);
-
-    refresh();
+    return tab;
 }
 
 void SettingsDialog::refresh() {

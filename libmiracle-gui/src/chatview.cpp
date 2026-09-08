@@ -509,6 +509,12 @@ void ChatView::mouseMoveEvent(QMouseEvent* event) {
 void ChatView::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         selecting_ = false;
+        // A click that drew no selection wants the caret back in the edit
+        // box; a click that ends a drag-selection keeps focus here so the
+        // selection can be copied with the keyboard.
+        if (!hasSelection()) {
+            emit clicked();
+        }
     }
     QAbstractScrollArea::mouseReleaseEvent(event);
 }

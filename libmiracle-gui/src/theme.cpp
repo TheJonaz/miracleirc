@@ -66,6 +66,9 @@ Theme Theme::dark() {
     theme.link = QColor(0x53, 0xC7, 0xC4);
     theme.ownNick = QColor(0x7A, 0xD1, 0x8F);
     theme.otherNick = QColor(0x8F, 0xB8, 0xE8);
+    theme.nickOp     = QColor(0x7A, 0xD1, 0x8F);  // op: the green of ownNick
+    theme.nickVoice  = QColor(0x8F, 0xB8, 0xE8);  // voice: a soft blue
+    theme.nickOper   = QColor(0xC0, 0x94, 0xD8);  // owner/admin: purple
     theme.join = QColor(0x62, 0xA8, 0x76);
     theme.part = QColor(0xC0, 0x7A, 0x7A);
     theme.notice = QColor(0xD8, 0xB0, 0x6A);
@@ -87,6 +90,9 @@ Theme Theme::light() {
     theme.link = QColor(0x00, 0x6E, 0x6D);
     theme.ownNick = QColor(0x1B, 0x74, 0x3A);
     theme.otherNick = QColor(0x1E, 0x5C, 0x99);
+    theme.nickOp     = QColor(0x1B, 0x74, 0x3A);  // op: green
+    theme.nickVoice  = QColor(0x1E, 0x5C, 0x99);  // voice: blue
+    theme.nickOper   = QColor(0x7B, 0x3F, 0x9E);  // owner/admin: purple
     theme.join = QColor(0x1F, 0x7A, 0x3D);
     theme.part = QColor(0xA6, 0x33, 0x33);
     theme.notice = QColor(0x8A, 0x54, 0x00);
@@ -121,6 +127,9 @@ Theme Theme::mirc() {
     theme.selectionText = QColor(0x2E, 0x2E, 0x2E);
     theme.ownNick    = QColor(0x00, 0x00, 0x00);  // Own
     theme.otherNick  = QColor(0x00, 0x93, 0x00);  // Nickname
+    theme.nickOp     = QColor(0x00, 0x93, 0x00);  // op: green
+    theme.nickVoice  = QColor(0x00, 0x00, 0x7F);  // voice: navy
+    theme.nickOper   = QColor(0x9C, 0x00, 0x9C);  // owner/admin: purple
     theme.join       = QColor(0x00, 0x93, 0x00);  // Join
     theme.notice     = QColor(0x7F, 0x00, 0x00);  // Notice
     theme.action     = QColor(0x9C, 0x00, 0x9C);  // Action

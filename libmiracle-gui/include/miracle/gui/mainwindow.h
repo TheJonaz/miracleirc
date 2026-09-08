@@ -36,6 +36,8 @@ class Connection;
 
 namespace miracle::gui {
 
+class ChannelListDialog;
+
 /// The application window: menu bar, tool bar, tree of open windows, and the
 /// MDI area they live in.
 ///
@@ -51,6 +53,12 @@ public:
     ~MainWindow() override;
 
     void setTheme(Theme theme);
+
+    /// Applies a theme by name ("dark", "light", "mirc"), remembering the
+    /// choice so it is restored next launch. The one entry point the Settings
+    /// dialog and the persisted preference both go through.
+    void applyThemeNamed(const QString& name);
+    [[nodiscard]] static Theme themeByName(const QString& name);
 
     /// Opens a window for `channel` and joins it once registered.
     void autoJoin(const QString& channel);
@@ -241,12 +249,14 @@ private:
 
     QAction* connectAction_ = nullptr;      ///< Connect ⇄ Disconnect, one button.
     QToolButton* favouritesButton_ = nullptr;
+    ChannelListDialog* channelList_ = nullptr;  ///< The /list window; created on first use.
 
     UpdateChecker* updateChecker_ = nullptr;
     QNetworkAccessManager* downloadNet_ = nullptr;
     UpdateInfo pendingUpdate_;  ///< What the mark, if shown, offers to install.
 
     Theme theme_;
+    QString themeName_ = QStringLiteral("dark");
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;
     QStringList pendingJoins_;
@@ -257,6 +267,9 @@ private:
     QString lastHost_ = QStringLiteral("irc.libera.chat");
     std::uint16_t lastPort_ = 6697;
     bool lastUseTls_ = true;
+    /// True once a server has been connected to and remembered, so Connect
+    /// can go straight there instead of opening the dialog.
+    bool hasSavedServer_ = false;
 
     /// Where the replies to the WHOIS now in flight should be written —
     /// the window it was asked from, so that looking someone up in a channel

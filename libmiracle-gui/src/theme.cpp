@@ -98,4 +98,53 @@ Theme Theme::light() {
     return theme;
 }
 
+Theme Theme::mirc() {
+    // Measured, not guessed. The values come from a running mIRC with its
+    // Colors dialog open: the swatch grid was sampled first and matched the
+    // palette in format.h byte for byte, so what follows is a mapping onto
+    // the sixteen we already have rather than a set of new colours.
+    //
+    // The labels in that dialog are drawn in the colour they name, but they
+    // are small text under subpixel antialiasing, so no single pixel holds
+    // the true colour. Each label was instead fitted against the palette
+    // under the model that antialiasing places every pixel on the line from
+    // the background to the real colour. Reading the scrollback of a live
+    // channel, which renders without subpixel fringing, confirmed the fit.
+    //
+    // Where mIRC draws a distinction this struct does not, the note says so.
+    Theme theme;
+
+    theme.background = QColor(0xFF, 0xFF, 0xFF);  // white; so are the tree and nick list
+    theme.foreground = QColor(0x00, 0x00, 0x00);  // Normal
+    theme.dim        = QColor(0x7F, 0x7F, 0x7F);  // Gray
+    theme.selection  = QColor(0xD1, 0xD1, 0xD1);  // sampled off the selected tree row
+    theme.selectionText = QColor(0x2E, 0x2E, 0x2E);
+    theme.ownNick    = QColor(0x00, 0x00, 0x00);  // Own
+    theme.otherNick  = QColor(0x00, 0x93, 0x00);  // Nickname
+    theme.join       = QColor(0x00, 0x93, 0x00);  // Join
+    theme.notice     = QColor(0x7F, 0x00, 0x00);  // Notice
+    theme.action     = QColor(0x9C, 0x00, 0x9C);  // Action
+    theme.mode       = QColor(0x00, 0x93, 0x00);  // Mode
+
+    // Part, Quit and Kick share one field here. mIRC parts and kicks in
+    // green but quits in blue, and green is the one that covers two of the
+    // three.
+    theme.part       = QColor(0x00, 0x93, 0x00);
+
+    // Topic and server chatter share this one. mIRC draws topics in green
+    // and Info in blue; blue wins because numerics are the bulk of what
+    // lands here.
+    theme.server     = QColor(0x00, 0x00, 0x7F);  // Info
+
+    // Neither of these is a function mIRC names. A link is underlined in the
+    // surrounding colour there, and errors arrive as ordinary server text —
+    // so these two are the theme's own choice, picked from the same sixteen
+    // to keep the palette closed.
+    theme.link       = QColor(0x00, 0x00, 0x7F);
+    theme.error      = QColor(0xFF, 0x00, 0x00);
+
+    theme.font = defaultChatFont();
+    return theme;
+}
+
 }  // namespace miracle::gui

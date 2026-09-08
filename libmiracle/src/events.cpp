@@ -64,6 +64,15 @@ std::string describe(const Event& event) {
                 return "names complete for " + e.channel;
             } else if constexpr (std::is_same_v<T, Numeric>) {
                 return std::to_string(e.code) + ' ' + e.text;
+            } else if constexpr (std::is_same_v<T, CapabilitiesChanged>) {
+                std::string out = "capabilities:";
+                if (e.enabled.empty()) {
+                    return out + " none";
+                }
+                for (const std::string& name : e.enabled) {
+                    out += ' ' + name;
+                }
+                return out;
             } else if constexpr (std::is_same_v<T, ServerError>) {
                 return "server error: " + e.text;
             } else {

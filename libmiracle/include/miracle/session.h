@@ -66,6 +66,12 @@ public:
     [[nodiscard]] const SessionConfig& config() const noexcept { return config_; }
     [[nodiscard]] bool registered() const noexcept { return registered_; }
 
+    /// The IRCv3 capabilities the server agreed to, in the order it granted
+    /// them. Empty on a server that does not speak CAP at all.
+    [[nodiscard]] const std::vector<std::string>& capabilities() const noexcept {
+        return capEnabled_;
+    }
+
 private:
     void handle(const Message& message);
 
@@ -83,6 +89,23 @@ private:
     void handleNick(const Message& message);
     void handleTopic(const Message& message);
     void handleMode(const Message& message);
+    void handleCap(const Message& message);
+
+    /// Sends one CAP REQ for `wanted`, or ends negotiation when there is
+    /// nothing to ask for.
+    void requestCapabilities(const std::vector<std::string>& wanted);
+
+    /// Sends CAP END, but only while registration is still suspended — a NEW
+    /// or DEL arriving mid-session must not re-end a finished negotiation.
+    void endCapNegotiation();
+
+    /// What this client will ask for.
+    ///
+    /// Deliberately short. A capability changes what the server sends, and an
+    /// unhandled change lands in code written before the change existed, so
+    /// nothing goes in this list until something acts on it.
+    [[nodiscard]] static const std::vector<std::string>& wantedCapabilities();
+
     void handlePrivmsg(const Message& message);
     void handleNotice(const Message& message);
 
@@ -97,6 +120,12 @@ private:
     Network network_;
     bool registered_ = false;
     std::size_t nickAttempt_ = 0;
+
+    /// True from CAP LS until CAP END, i.e. while registration is suspended.
+    bool capNegotiating_ = false;
+    std::vector<std::string> capOffered_;  ///< Accumulated across a multiline LS.
+    std::vector<std::string> capEnabled_;
+    std::size_t capRequests_ = 0;  ///< Outstanding REQs still awaiting ACK or NAK.
     std::string pendingNick_;
 
     /// Channels whose NAMES burst is still arriving. The user list is rebuilt

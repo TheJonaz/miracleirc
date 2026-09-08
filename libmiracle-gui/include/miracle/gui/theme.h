@@ -61,6 +61,10 @@ struct Theme {
 
     [[nodiscard]] static Theme dark();
     [[nodiscard]] static Theme light();
+
+    /// mIRC's own classic look: black on white, with the event colours taken
+    /// from the standard sixteen rather than chosen freely.
+    [[nodiscard]] static Theme mirc();
 };
 
 }  // namespace miracle::gui

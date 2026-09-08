@@ -30,14 +30,50 @@ bool extractAction(std::string_view text, std::string& out) {
     return true;
 }
 
-/// Splits a NAMES entry such as "@+nick" into its prefixes and the nick.
-std::pair<std::string, std::string> splitNamesEntry(std::string_view entry,
-                                                    const PrefixMap& prefixes) {
+/// One entry of a NAMES reply, taken apart.
+struct NamesEntry {
+    std::string prefixes;
+    std::string nick;
+    std::string user;  ///< Empty unless userhost-in-names is in force.
+    std::string host;  ///< Likewise.
+};
+
+/// Splits a NAMES entry into its parts.
+///
+/// The leading run of prefix characters is consumed rather than a single one,
+/// which is what makes multi-prefix work: "@+nick" keeps both marks instead of
+/// reporting only the strongest.
+///
+/// With userhost-in-names negotiated the entry carries a full "nick!user@host"
+/// instead of a bare nick, so it is split here. Without the capability the
+/// separators are simply absent and the nick is the whole of what is left —
+/// a nick cannot contain '!' or '@', so there is nothing to guess at.
+NamesEntry splitNamesEntry(std::string_view entry, const PrefixMap& prefixes) {
     std::size_t i = 0;
     while (i < entry.size() && prefixes.isPrefix(entry[i])) {
         ++i;
     }
-    return {std::string(entry.substr(0, i)), std::string(entry.substr(i))};
+
+    NamesEntry out;
+    out.prefixes = std::string(entry.substr(0, i));
+
+    const std::string_view rest = entry.substr(i);
+    const std::size_t bang = rest.find('!');
+    if (bang == std::string_view::npos) {
+        out.nick = std::string(rest);
+        return out;
+    }
+
+    out.nick = std::string(rest.substr(0, bang));
+    const std::string_view userhost = rest.substr(bang + 1);
+    const std::size_t at = userhost.find('@');
+    if (at == std::string_view::npos) {
+        out.user = std::string(userhost);
+        return out;
+    }
+    out.user = std::string(userhost.substr(0, at));
+    out.host = std::string(userhost.substr(at + 1));
+    return out;
 }
 
 std::vector<std::string_view> splitOnSpaces(std::string_view text) {
@@ -73,7 +109,17 @@ void Session::onConnected() {
     pendingNick_ = config_.nick;
     network_.reset();
 
+    capNegotiating_ = true;
+    capOffered_.clear();
+    capEnabled_.clear();
+    capRequests_ = 0;
+
     bus_.publish(ev::Connected{});
+
+    // CAP LS goes first. A server that speaks it suspends registration until
+    // CAP END; one that does not simply ignores the line and registers on the
+    // NICK and USER below, so this is safe to send unconditionally.
+    sendCommand("CAP", {"LS", "302"});
 
     if (!config_.password.empty()) {
         sendCommand("PASS", {config_.password});
@@ -117,6 +163,7 @@ void Session::handle(const Message& message) {
         bus_.publish(ev::ServerError{std::string(message.param(0))});
         return;
     }
+    if (command == "CAP") { handleCap(message); return; }
     if (command == "JOIN") { handleJoin(message); return; }
     if (command == "PART") { handlePart(message); return; }
     if (command == "KICK") { handleKick(message); return; }
@@ -152,11 +199,169 @@ void Session::handle(const Message& message) {
     bus_.publish(numeric);
 }
 
+const std::vector<std::string>& Session::wantedCapabilities() {
+    static const std::vector<std::string> wanted = {
+        // NAMES and WHO report every prefix a user holds, not just the
+        // strongest. splitNamesEntry already consumes a run of them, so this
+        // one costs nothing beyond asking.
+        "multi-prefix",
+        // NAMES carries nick!user@host, which fills in User::user and
+        // User::host that a bare NAMES leaves empty.
+        "userhost-in-names",
+        // Lets the server tell us about capabilities appearing and vanishing
+        // mid-session; handleCap answers NEW and DEL, so this is honest.
+        "cap-notify",
+    };
+    return wanted;
+}
+
+void Session::handleCap(const Message& message) {
+    // :server CAP <target> <subcommand> [*] :<capabilities>
+    //
+    // The target is '*' before registration completes, since the server does
+    // not yet know what to call us. It is not worth checking.
+    if (message.params.size() < 2) {
+        return;
+    }
+    const std::string_view sub = message.param(1);
+
+    // A multiline LS puts a literal '*' between the subcommand and the list,
+    // so where the list sits depends on whether more lines are coming.
+    bool more = false;
+    std::string_view list;
+    if (message.params.size() >= 4 && message.param(2) == "*") {
+        more = true;
+        list = message.param(3);
+    } else if (message.params.size() >= 3) {
+        list = message.param(2);
+    }
+
+    if (sub == "LS") {
+        for (const std::string_view token : splitOnSpaces(list)) {
+            // "sasl=PLAIN,EXTERNAL" advertises a value. The name before the
+            // '=' is the handle; the value is for capabilities that take one.
+            capOffered_.emplace_back(token.substr(0, token.find('=')));
+        }
+        if (more) {
+            return;
+        }
+        std::vector<std::string> ask;
+        for (const std::string& want : wantedCapabilities()) {
+            if (std::find(capOffered_.begin(), capOffered_.end(), want) != capOffered_.end()) {
+                ask.push_back(want);
+            }
+        }
+        requestCapabilities(ask);
+        return;
+    }
+
+    if (sub == "ACK") {
+        for (const std::string_view token : splitOnSpaces(list)) {
+            // A leading '-' in an ACK is the server confirming a capability
+            // has been switched off, not the name of one switched on.
+            if (!token.empty() && token.front() == '-') {
+                const std::string_view name = token.substr(1);
+                std::erase(capEnabled_, std::string(name));
+                continue;
+            }
+            if (std::find(capEnabled_.begin(), capEnabled_.end(), token) == capEnabled_.end()) {
+                capEnabled_.emplace_back(token);
+            }
+        }
+        bus_.publish(ev::CapabilitiesChanged{capEnabled_});
+        if (capRequests_ > 0) {
+            --capRequests_;
+        }
+        if (capRequests_ == 0) {
+            endCapNegotiation();
+        }
+        return;
+    }
+
+    if (sub == "NAK") {
+        // Nothing to record: a NAK is all-or-nothing for the request it
+        // answers, and we simply do without.
+        if (capRequests_ > 0) {
+            --capRequests_;
+        }
+        if (capRequests_ == 0) {
+            endCapNegotiation();
+        }
+        return;
+    }
+
+    if (sub == "NEW") {
+        std::vector<std::string> ask;
+        for (const std::string_view token : splitOnSpaces(list)) {
+            const std::string name(token.substr(0, token.find('=')));
+            const bool want = std::find(wantedCapabilities().begin(),
+                                        wantedCapabilities().end(),
+                                        name) != wantedCapabilities().end();
+            const bool have =
+                std::find(capEnabled_.begin(), capEnabled_.end(), name) != capEnabled_.end();
+            if (want && !have) {
+                ask.push_back(name);
+            }
+        }
+        if (!ask.empty()) {
+            requestCapabilities(ask);
+        }
+        return;
+    }
+
+    if (sub == "DEL") {
+        for (const std::string_view token : splitOnSpaces(list)) {
+            std::erase(capEnabled_, std::string(token.substr(0, token.find('='))));
+        }
+        bus_.publish(ev::CapabilitiesChanged{capEnabled_});
+        return;
+    }
+
+    if (sub == "LIST") {
+        capEnabled_.clear();
+        for (const std::string_view token : splitOnSpaces(list)) {
+            capEnabled_.emplace_back(token);
+        }
+        if (!more) {
+            bus_.publish(ev::CapabilitiesChanged{capEnabled_});
+        }
+    }
+}
+
+void Session::requestCapabilities(const std::vector<std::string>& wanted) {
+    if (wanted.empty()) {
+        endCapNegotiation();
+        return;
+    }
+    std::string list;
+    for (const std::string& name : wanted) {
+        if (!list.empty()) {
+            list += ' ';
+        }
+        list += name;
+    }
+    ++capRequests_;
+    sendCommand("CAP", {"REQ", list}, /*trailing=*/true);
+}
+
+void Session::endCapNegotiation() {
+    if (!capNegotiating_) {
+        return;
+    }
+    capNegotiating_ = false;
+    sendCommand("CAP", {"END"});
+}
+
 void Session::handlePing(const Message& message) {
     sendCommand("PONG", {std::string(message.param(0))}, /*trailing=*/true);
 }
 
 void Session::handleWelcome(const Message& message) {
+    // Registration is over whatever happened to the negotiation: a server that
+    // ignored CAP entirely gets us here without ever answering it, and a later
+    // CAP END would then be a stray command.
+    capNegotiating_ = false;
+
     registered_ = true;
     network_.setMyNick(std::string(message.param(0)));
     bus_.publish(ev::Registered{network_.myNick()});
@@ -202,13 +407,15 @@ void Session::handleNames(const Message& message) {
             : namesInFlight_.emplace_back(channelName, std::vector<User>{}).second;
 
     for (const std::string_view entry : splitOnSpaces(names)) {
-        auto [prefixes, nick] = splitNamesEntry(entry, network_.isupport().prefixes());
-        if (nick.empty()) {
+        NamesEntry parsed = splitNamesEntry(entry, network_.isupport().prefixes());
+        if (parsed.nick.empty()) {
             continue;
         }
         User user;
-        user.nick = std::move(nick);
-        user.prefixes = std::move(prefixes);
+        user.nick = std::move(parsed.nick);
+        user.user = std::move(parsed.user);
+        user.host = std::move(parsed.host);
+        user.prefixes = std::move(parsed.prefixes);
         pending.push_back(std::move(user));
     }
 }

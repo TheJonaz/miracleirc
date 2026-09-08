@@ -8,6 +8,8 @@
 #include <QSet>
 #include <QString>
 
+#include <vector>
+
 #include "miracle/eventbus.h"
 #include "miracle/gui/chatwindow.h"
 #include "miracle/gui/theme.h"
@@ -73,6 +75,76 @@ private:
 
     void handleInput(const QString& target, const QString& text);
     void runCommand(const QString& target, const QString& name, const QString& rest);
+
+    /// One row of the command table.
+    ///
+    /// The table is the only place a command is written down: runCommand
+    /// dispatches out of it and /help prints out of it, so a command that
+    /// exists is documented and a command that is documented exists. The
+    /// previous arrangement kept the two lists apart and left a comment
+    /// admitting which one would end up lying.
+    struct CommandSpec {
+        const char* names;    ///< Space-separated aliases; the first is canonical.
+        const char* usage;    ///< Shown by /help, and on a usage error.
+        const char* summary;  ///< One line, present tense.
+        void (MainWindow::*run)(const QString& target, const QString& rest);
+    };
+
+    [[nodiscard]] static const std::vector<CommandSpec>& commandTable();
+
+    /// Complains with the command's own usage line. Every handler that can be
+    /// called wrongly goes through here, so the wording cannot drift either.
+    void usageError(const QString& target, const QString& name);
+
+    /// The channel this command should act on: `rest`'s first word if it looks
+    /// like a channel, otherwise the window we were typed in. Returns empty and
+    /// complains if neither is a channel.
+    [[nodiscard]] QString channelFor(const QString& target, QString& rest,
+                                     const QString& name);
+
+    void cmdJoin(const QString& target, const QString& rest);
+    void cmdPart(const QString& target, const QString& rest);
+    void cmdPartAll(const QString& target, const QString& rest);
+    void cmdHop(const QString& target, const QString& rest);
+    void cmdMsg(const QString& target, const QString& rest);
+    void cmdNotice(const QString& target, const QString& rest);
+    void cmdSay(const QString& target, const QString& rest);
+    void cmdMe(const QString& target, const QString& rest);
+    void cmdDescribe(const QString& target, const QString& rest);
+    void cmdAmsg(const QString& target, const QString& rest);
+    void cmdAme(const QString& target, const QString& rest);
+    void cmdNick(const QString& target, const QString& rest);
+    void cmdAway(const QString& target, const QString& rest);
+    void cmdBack(const QString& target, const QString& rest);
+    void cmdTopic(const QString& target, const QString& rest);
+    void cmdNames(const QString& target, const QString& rest);
+    void cmdList(const QString& target, const QString& rest);
+    void cmdInvite(const QString& target, const QString& rest);
+    void cmdKick(const QString& target, const QString& rest);
+    void cmdMode(const QString& target, const QString& rest);
+    void cmdOp(const QString& target, const QString& rest);
+    void cmdDeop(const QString& target, const QString& rest);
+    void cmdVoice(const QString& target, const QString& rest);
+    void cmdDevoice(const QString& target, const QString& rest);
+    void cmdWhois(const QString& target, const QString& rest);
+    void cmdWhowas(const QString& target, const QString& rest);
+    void cmdCtcp(const QString& target, const QString& rest);
+    void cmdPing(const QString& target, const QString& rest);
+    void cmdQuery(const QString& target, const QString& rest);
+    void cmdClear(const QString& target, const QString& rest);
+    void cmdClose(const QString& target, const QString& rest);
+    void cmdServer(const QString& target, const QString& rest);
+    void cmdHelp(const QString& target, const QString& rest);
+    void cmdRaw(const QString& target, const QString& rest);
+    void cmdDisconnect(const QString& target, const QString& rest);
+    void cmdQuit(const QString& target, const QString& rest);
+
+    /// /op, /deop, /voice and /devoice are one operation with two knobs. MODE
+    /// takes several nicks per line, but only as many as the server's MODES
+    /// token allows, so the list is sent in batches of that size.
+    void applyPrefixMode(const QString& target, const QString& rest,
+                         const QString& name, char mode, bool add);
+
     void runConnectCommand(const QString& target, const QString& rest);
 
     /// Sends a WHOIS and remembers where its replies belong.
@@ -82,6 +154,10 @@ private:
     /// one of them and it should go wherever numerics normally go.
     [[nodiscard]] bool showWhoisNumeric(int code, const QString& text,
                                         const QStringList& params);
+    /// Renders the numerics whose content lives in the parameters rather than
+    /// the trailing text, where the generic fallback would throw it away.
+    [[nodiscard]] bool showListNumeric(int code, const QString& text,
+                                       const QStringList& params);
     void showHelp(const QString& target);
     void showConnectDialog();
 

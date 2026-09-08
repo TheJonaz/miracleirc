@@ -128,6 +128,12 @@ struct Numeric {
     std::vector<std::string> params;
 };
 
+/// The set of IRCv3 capabilities in force has changed: negotiated at
+/// registration, or altered later by a CAP NEW or CAP DEL.
+struct CapabilitiesChanged {
+    std::vector<std::string> enabled;
+};
+
 /// A server ERROR line, which always precedes a disconnection.
 struct ServerError {
     std::string text;
@@ -136,7 +142,7 @@ struct ServerError {
 using Event = std::variant<Connecting, Connected, Registered, Disconnected, RawIn, RawOut,
                            ChannelMessage, PrivateMessage, NoticeMessage, Joined, Parted,
                            Kicked, Quit, NickChanged, TopicChanged, ModesChanged,
-                           NamesComplete, Numeric, ServerError>;
+                           NamesComplete, Numeric, CapabilitiesChanged, ServerError>;
 
 /// A one-line rendering, for logs and the headless client.
 [[nodiscard]] std::string describe(const Event& event);

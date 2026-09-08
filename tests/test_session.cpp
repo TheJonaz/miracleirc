@@ -95,19 +95,100 @@ std::vector<std::string> nicksOf(const Channel& channel) {
 
 // --- registration ---------------------------------------------------------
 
-TEST(registration_sends_nick_and_user) {
+TEST(registration_opens_with_cap_ls_then_nick_and_user) {
     Harness h;
     h.session.onConnected();
-    CHECK_EQ(h.sent, Params{"NICK miracle", "USER miracle 0 * :MiracleIRC"});
+    // CAP LS leads. A server that speaks it suspends registration here; one
+    // that does not ignores the line and registers on the NICK and USER.
+    CHECK_EQ(h.sent, Params{"CAP LS 302", "NICK miracle", "USER miracle 0 * :MiracleIRC"});
     CHECK(!h.session.registered());
 }
 
-TEST(a_server_password_is_sent_first) {
+TEST(a_server_password_precedes_the_identity_commands) {
     SessionConfig config = Harness::defaultConfig();
     config.password = "hunter2";
     Harness h{config};
     h.session.onConnected();
-    CHECK_EQ(h.sent.front(), "PASS hunter2");
+    CHECK_EQ(h.sent, Params{"CAP LS 302", "PASS hunter2", "NICK miracle",
+                            "USER miracle 0 * :MiracleIRC"});
+}
+
+// --- capability negotiation ------------------------------------------------
+
+TEST(cap_ls_requests_only_what_is_both_offered_and_wanted) {
+    Harness h;
+    h.session.onConnected();
+    h.sent.clear();
+    // sasl and echo-message are offered but not asked for: nothing in this
+    // client acts on them yet.
+    h.feed(":irc.example.net CAP * LS :multi-prefix sasl=PLAIN echo-message cap-notify");
+    CHECK_EQ(h.sent, Params{"CAP REQ :multi-prefix cap-notify"});
+}
+
+TEST(a_multiline_cap_ls_is_answered_only_once_it_ends) {
+    Harness h;
+    h.session.onConnected();
+    h.sent.clear();
+    // The '*' marks a continuation; requesting before the last line would ask
+    // for a subset of what is on offer.
+    h.feed(":irc.example.net CAP * LS * :multi-prefix sasl");
+    CHECK(h.sent.empty());
+    h.feed(":irc.example.net CAP * LS :userhost-in-names");
+    CHECK_EQ(h.sent, Params{"CAP REQ :multi-prefix userhost-in-names"});
+}
+
+TEST(an_ack_records_the_capabilities_and_ends_negotiation) {
+    Harness h;
+    h.session.onConnected();
+    h.feed(":irc.example.net CAP * LS :multi-prefix userhost-in-names");
+    h.sent.clear();
+    h.feed(":irc.example.net CAP * ACK :multi-prefix userhost-in-names");
+    CHECK_EQ(h.sent, Params{"CAP END"});
+    CHECK_EQ(h.session.capabilities(),
+             std::vector<std::string>{"multi-prefix", "userhost-in-names"});
+}
+
+TEST(a_nak_still_ends_negotiation) {
+    Harness h;
+    h.session.onConnected();
+    h.feed(":irc.example.net CAP * LS :multi-prefix");
+    h.sent.clear();
+    // Registration stays suspended until CAP END, so a refusal must not be
+    // allowed to strand the connection.
+    h.feed(":irc.example.net CAP * NAK :multi-prefix");
+    CHECK_EQ(h.sent, Params{"CAP END"});
+    CHECK(h.session.capabilities().empty());
+}
+
+TEST(a_server_offering_nothing_we_want_ends_negotiation_immediately) {
+    Harness h;
+    h.session.onConnected();
+    h.sent.clear();
+    h.feed(":irc.example.net CAP * LS :sasl echo-message");
+    CHECK_EQ(h.sent, Params{"CAP END"});
+}
+
+TEST(a_server_that_ignores_cap_never_gets_a_stray_cap_end) {
+    Harness h;
+    h.session.onConnected();
+    h.sent.clear();
+    // No CAP reply ever arrives; the server just registers us.
+    h.feed(":irc.example.net 001 miracle :Welcome");
+    CHECK(h.session.registered());
+    // A CAP NEW afterwards must not re-end a negotiation that is long over.
+    h.feed(":irc.example.net CAP * NEW :multi-prefix");
+    CHECK_EQ(h.sent, Params{"CAP REQ :multi-prefix"});
+    h.feed(":irc.example.net CAP * ACK :multi-prefix");
+    CHECK_EQ(h.sent, Params{"CAP REQ :multi-prefix"});
+}
+
+TEST(cap_del_withdraws_a_capability) {
+    Harness h;
+    h.session.onConnected();
+    h.feed(":irc.example.net CAP * LS :multi-prefix cap-notify");
+    h.feed(":irc.example.net CAP * ACK :multi-prefix cap-notify");
+    h.feed(":irc.example.net CAP * DEL :multi-prefix");
+    CHECK_EQ(h.session.capabilities(), std::vector<std::string>{"cap-notify"});
 }
 
 TEST(welcome_marks_us_registered_and_confirms_the_nick) {
@@ -223,6 +304,53 @@ TEST(names_replies_populate_the_channel_with_status_prefixes) {
     if (channel != nullptr) {
         // Sorted by status, then by folded nick.
         CHECK_EQ(nicksOf(*channel), Params{"@alice", "+bob", "carol", "dave"});
+    }
+}
+
+TEST(multi_prefix_keeps_every_rank_a_user_holds) {
+    // Without the capability a server reports only the strongest prefix. With
+    // it, "@+alice" must keep both rather than collapsing to the first.
+    Harness h;
+    h.registerNow();
+    h.feed(":miracle!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 miracle = #linux :@+alice +bob");
+    h.feed(":irc.example.net 366 miracle #linux :End of /NAMES list.");
+
+    const Channel* channel = h.channel("#linux");
+    CHECK(channel != nullptr);
+    if (channel != nullptr) {
+        CHECK_EQ(nicksOf(*channel), Params{"@+alice", "+bob"});
+    }
+}
+
+TEST(userhost_in_names_fills_in_the_user_and_host) {
+    Harness h;
+    h.registerNow();
+    h.feed(":miracle!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 miracle = #linux :@alice!~ali@example.net bob");
+    h.feed(":irc.example.net 366 miracle #linux :End of /NAMES list.");
+
+    const Channel* channel = h.channel("#linux");
+    CHECK(channel != nullptr);
+    if (channel == nullptr) {
+        return;
+    }
+    // The nick must not swallow the userhost, and the parts must land in the
+    // fields a bare NAMES would leave empty.
+    CHECK_EQ(nicksOf(*channel), Params{"@alice", "bob"});
+    const miracle::User* alice = channel->findUser("alice", h.session.network().caseMapping());
+    CHECK(alice != nullptr);
+    if (alice != nullptr) {
+        CHECK_EQ(alice->user, std::string{"~ali"});
+        CHECK_EQ(alice->host, std::string{"example.net"});
+    }
+    // Without the capability there is nothing to split, and the fields stay
+    // empty rather than being filled with guesses.
+    const miracle::User* bob = channel->findUser("bob", h.session.network().caseMapping());
+    CHECK(bob != nullptr);
+    if (bob != nullptr) {
+        CHECK(bob->user.empty());
+        CHECK(bob->host.empty());
     }
 }
 

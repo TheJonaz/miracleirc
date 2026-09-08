@@ -44,6 +44,8 @@ int main(int argc, char** argv) {
         QStringLiteral("insecure"), QStringLiteral("Accept invalid TLS certificates."));
     const QCommandLineOption lightOption(QStringLiteral("light"),
                                          QStringLiteral("Start with the light theme."));
+    const QCommandLineOption mircOption(QStringLiteral("mirc"),
+                                        QStringLiteral("Start with the mIRC theme."));
 
     parser.addOption(portOption);
     parser.addOption(nickOption);
@@ -51,6 +53,7 @@ int main(int argc, char** argv) {
     parser.addOption(plainOption);
     parser.addOption(insecureOption);
     parser.addOption(lightOption);
+    parser.addOption(mircOption);
     parser.process(app);
 
     miracle::SessionConfig config;
@@ -69,6 +72,9 @@ int main(int argc, char** argv) {
 
     if (parser.isSet(lightOption)) {
         window.setTheme(miracle::gui::Theme::light());
+    }
+    if (parser.isSet(mircOption)) {
+        window.setTheme(miracle::gui::Theme::mirc());
     }
     if (!parser.value(channelOption).isEmpty()) {
         window.autoJoin(parser.value(channelOption));

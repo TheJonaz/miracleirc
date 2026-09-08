@@ -135,6 +135,8 @@ void MainWindow::buildMenus() {
             [this]() { setTheme(Theme::dark()); });
     connect(view->addAction(tr("&Light Theme")), &QAction::triggered, this,
             [this]() { setTheme(Theme::light()); });
+    connect(view->addAction(tr("&mIRC Theme")), &QAction::triggered, this,
+            [this]() { setTheme(Theme::mirc()); });
     view->addSeparator();
     QAction* settings = view->addAction(tr("&Settings..."));
     settings->setShortcut(QKeySequence::Preferences);
@@ -515,6 +517,9 @@ void MainWindow::onEvent(const Event& event) {
                 if (showWhoisNumeric(e.code, qs(e.text), params)) {
                     return;
                 }
+                if (showListNumeric(e.code, qs(e.text), params)) {
+                    return;
+                }
                 // Numerics with a dedicated event are already shown; the rest
                 // land in the status window with the server's own wording,
                 // which is often more useful than anything we would write.
@@ -526,6 +531,23 @@ void MainWindow::onEvent(const Event& event) {
                             appendTo(kStatusKey, LineKind::Server, QString(), qs(e.text));
                         }
                         break;
+                }
+
+            } else if constexpr (std::is_same_v<T, CapabilitiesChanged>) {
+                // Worth showing: which capabilities are in force changes what
+                // the server sends, so it changes what the client can be
+                // expected to display.
+                if (e.enabled.empty()) {
+                    appendTo(kStatusKey, LineKind::Server, QString(),
+                             tr("No capabilities in force."));
+                } else {
+                    QStringList names;
+                    names.reserve(static_cast<qsizetype>(e.enabled.size()));
+                    for (const std::string& name : e.enabled) {
+                        names.append(qs(name));
+                    }
+                    appendTo(kStatusKey, LineKind::Server, QString(),
+                             tr("Capabilities: %1").arg(names.join(QStringLiteral(", "))));
                 }
 
             } else if constexpr (std::is_same_v<T, ServerError>) {
@@ -569,75 +591,539 @@ void MainWindow::handleInput(const QString& target, const QString& text) {
     runCommand(target, name, rest);
 }
 
-void MainWindow::runCommand(const QString& target, const QString& name, const QString& rest) {
-    if (name == QStringLiteral("join") || name == QStringLiteral("j")) {
-        if (!rest.isEmpty()) {
-            session_.join(rest.toStdString());
-        }
-    } else if (name == QStringLiteral("part")) {
-        const QString channel = rest.isEmpty() ? target : rest;
-        if (!channel.isEmpty()) {
-            session_.part(channel.toStdString());
-        }
-    } else if (name == QStringLiteral("msg") || name == QStringLiteral("m")) {
-        const int split = rest.indexOf(QLatin1Char(' '));
-        if (split < 0) {
-            appendTo(target, LineKind::Error, QString(), tr("Usage: /msg <target> <text>"));
-            return;
-        }
-        const QString to = rest.left(split);
-        const QString body = rest.mid(split + 1);
-        session_.privmsg(to.toStdString(), body.toStdString());
-        if (findWindow(to) == nullptr && !session_.network().isChannel(to.toStdString())) {
-            openWindow(to, WindowKind::Query);
-        }
-        appendTo(to, LineKind::OwnMessage, qs(session_.network().myNick()), body);
-    } else if (name == QStringLiteral("me")) {
-        if (!target.isEmpty()) {
-            session_.action(target.toStdString(), rest.toStdString());
-            appendTo(target, LineKind::Action, qs(session_.network().myNick()), rest);
-        }
-    } else if (name == QStringLiteral("nick")) {
-        session_.sendCommand("NICK", {rest.toStdString()});
-    } else if (name == QStringLiteral("topic")) {
-        if (rest.isEmpty()) {
-            session_.sendCommand("TOPIC", {target.toStdString()});
-        } else {
-            session_.sendCommand("TOPIC", {target.toStdString(), rest.toStdString()}, true);
-        }
-    } else if (name == QStringLiteral("names")) {
-        session_.sendCommand("NAMES", {(rest.isEmpty() ? target : rest).toStdString()});
-    } else if (name == QStringLiteral("whois")) {
-        runWhois(target, rest);
-    } else if (name == QStringLiteral("query")) {
-        if (!rest.isEmpty()) {
-            activateWindow(openWindow(rest, WindowKind::Query));
-        }
-    } else if (name == QStringLiteral("clear")) {
-        if (ChatWindow* window = findWindow(target)) {
-            window->chatView()->clear();
-        }
-    } else if (name == QStringLiteral("close")) {
-        closeWindow(target);
-    } else if (name == QStringLiteral("connect") || name == QStringLiteral("server")) {
-        runConnectCommand(target, rest);
-    } else if (name == QStringLiteral("help")) {
-        showHelp(target);
-    } else if (name == QStringLiteral("quit")) {
-        quitting_ = true;
-        session_.quit(rest.isEmpty() ? "MiracleIRC" : rest.toStdString());
-        close();
-    } else if (name == QStringLiteral("raw")) {
-        const ParseResult parsed = parse(rest.toStdString());
-        if (!parsed.ok()) {
-            appendTo(target, LineKind::Error, QString(),
-                 tr("Unparseable: %1").arg(qs(std::string(describe(parsed.error)))));
-            return;
-        }
-        session_.send(parsed.message);
-    } else {
-        appendTo(target, LineKind::Error, QString(), tr("Unknown command: /%1").arg(name));
+const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
+    // Ordered as a person would look for them, not alphabetically: joining and
+    // talking first, then the channel-operator work, then the lookups, then the
+    // things that end a session.
+    static const std::vector<CommandSpec> table = {
+        {"join j", "/join <#channel> [key]", "join a channel", &MainWindow::cmdJoin},
+        {"part leave", "/part [#channel] [reason]", "leave a channel", &MainWindow::cmdPart},
+        {"partall", "/partall [reason]", "leave every channel", &MainWindow::cmdPartAll},
+        {"hop cycle", "/hop [#channel] [reason]", "part a channel and join it again",
+         &MainWindow::cmdHop},
+
+        {"msg m", "/msg <target> <text>", "send without opening a window",
+         &MainWindow::cmdMsg},
+        {"notice", "/notice <target> <text>", "send a notice", &MainWindow::cmdNotice},
+        {"say", "/say <text>", "send to this window, slashes and all", &MainWindow::cmdSay},
+        {"me", "/me <text>", "send an action to this window", &MainWindow::cmdMe},
+        {"describe", "/describe <target> <text>", "send an action to a named target",
+         &MainWindow::cmdDescribe},
+        {"amsg", "/amsg <text>", "send to every channel you are on", &MainWindow::cmdAmsg},
+        {"ame", "/ame <text>", "send an action to every channel you are on",
+         &MainWindow::cmdAme},
+        {"query", "/query <nick>", "open a private window", &MainWindow::cmdQuery},
+
+        {"nick", "/nick <nick>", "change nickname", &MainWindow::cmdNick},
+        {"away", "/away [reason]", "mark yourself away", &MainWindow::cmdAway},
+        {"back", "/back", "come back from away", &MainWindow::cmdBack},
+
+        {"topic", "/topic [#channel] [text]", "show a topic, or set it",
+         &MainWindow::cmdTopic},
+        {"names", "/names [#channel]", "list the users on a channel", &MainWindow::cmdNames},
+        {"list", "/list [pattern]", "ask the server for its channel list",
+         &MainWindow::cmdList},
+        {"invite", "/invite <nick> [#channel]", "invite someone in", &MainWindow::cmdInvite},
+        {"kick k", "/kick [#channel] <nick> [reason]", "remove someone from a channel",
+         &MainWindow::cmdKick},
+        {"mode", "/mode [target] <modes> [args]", "set modes", &MainWindow::cmdMode},
+        {"op", "/op [#channel] <nick...>", "give operator status", &MainWindow::cmdOp},
+        {"deop", "/deop [#channel] <nick...>", "take operator status", &MainWindow::cmdDeop},
+        {"voice", "/voice [#channel] <nick...>", "give voice", &MainWindow::cmdVoice},
+        {"devoice", "/devoice [#channel] <nick...>", "take voice", &MainWindow::cmdDevoice},
+
+        {"whois w", "/whois <nick>", "look a user up", &MainWindow::cmdWhois},
+        {"whowas", "/whowas <nick>", "look up someone who has left", &MainWindow::cmdWhowas},
+        {"ctcp", "/ctcp <target> <request> [args]", "send a CTCP request",
+         &MainWindow::cmdCtcp},
+        {"ping", "/ping <nick>", "time a CTCP round trip", &MainWindow::cmdPing},
+
+        {"server connect", "/server <host>[:port] [port] [-plain] [-insecure]",
+         "connect; -plain drops TLS, -insecure trusts the certificate unasked",
+         &MainWindow::cmdServer},
+        {"clear", "/clear", "empty this window's scrollback", &MainWindow::cmdClear},
+        {"close", "/close", "close this window", &MainWindow::cmdClose},
+        {"help", "/help [command]", "list the commands, or explain one",
+         &MainWindow::cmdHelp},
+        {"raw quote", "/raw <line>", "send a protocol line as typed", &MainWindow::cmdRaw},
+        {"disconnect", "/disconnect", "drop the connection without quitting",
+         &MainWindow::cmdDisconnect},
+        {"quit exit", "/quit [reason]", "disconnect and close the client",
+         &MainWindow::cmdQuit},
+    };
+    return table;
+}
+
+namespace {
+
+/// Splits "one two three" into its first word and the rest, with no empty
+/// middle: callers care about "was there a word" and "what came after".
+std::pair<QString, QString> firstWord(const QString& text) {
+    const QString trimmed = text.trimmed();
+    const int space = trimmed.indexOf(QLatin1Char(' '));
+    if (space < 0) {
+        return {trimmed, QString()};
     }
+    return {trimmed.left(space), trimmed.mid(space + 1).trimmed()};
+}
+
+}  // namespace
+
+void MainWindow::runCommand(const QString& target, const QString& name, const QString& rest) {
+    for (const CommandSpec& spec : commandTable()) {
+        for (const QString& alias :
+             QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+            if (alias == name) {
+                (this->*spec.run)(target, rest);
+                return;
+            }
+        }
+    }
+    appendTo(target, LineKind::Error, QString(), tr("Unknown command: /%1").arg(name));
+}
+
+void MainWindow::usageError(const QString& target, const QString& name) {
+    // Matched on whole aliases, not on a prefix: "whois w" starts with "who",
+    // and a prefix match would answer /whowas with the wrong usage line.
+    for (const CommandSpec& spec : commandTable()) {
+        const QStringList aliases =
+            QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (aliases.contains(name)) {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("Usage: %1").arg(QString::fromLatin1(spec.usage)));
+            return;
+        }
+    }
+    appendTo(target, LineKind::Error, QString(), tr("Bad arguments to /%1").arg(name));
+}
+
+QString MainWindow::channelFor(const QString& target, QString& rest, const QString& name) {
+    const auto [head, tail] = firstWord(rest);
+    if (!head.isEmpty() && session_.network().isChannel(head.toStdString())) {
+        rest = tail;
+        return head;
+    }
+    if (!target.isEmpty() && session_.network().isChannel(target.toStdString())) {
+        return target;
+    }
+    appendTo(target, LineKind::Error, QString(),
+             tr("/%1 needs a channel — name one, or run it in a channel window").arg(name));
+    return {};
+}
+
+// --- joining and leaving ---------------------------------------------------
+
+void MainWindow::cmdJoin(const QString& target, const QString& rest) {
+    if (rest.trimmed().isEmpty()) {
+        usageError(target, QStringLiteral("join"));
+        return;
+    }
+    // "#a,#b key1,key2" is one JOIN on the wire, so the split is only into
+    // channels and keys, never into separate commands.
+    const auto [channels, key] = firstWord(rest);
+    session_.join(channels.toStdString(), key.toStdString());
+}
+
+void MainWindow::cmdPart(const QString& target, const QString& rest) {
+    QString remainder = rest;
+    const QString channel = channelFor(target, remainder, QStringLiteral("part"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    session_.part(channel.toStdString(), remainder.toStdString());
+}
+
+void MainWindow::cmdPartAll(const QString& target, const QString& rest) {
+    const auto& channels = session_.network().channels();
+    if (channels.empty()) {
+        appendTo(target, LineKind::Error, QString(), tr("You are not on any channel."));
+        return;
+    }
+    // Copied first: parting mutates the very list being walked.
+    std::vector<std::string> names;
+    names.reserve(channels.size());
+    for (const Channel& channel : channels) {
+        names.push_back(channel.name());
+    }
+    for (const std::string& channel : names) {
+        session_.part(channel, rest.toStdString());
+    }
+}
+
+void MainWindow::cmdHop(const QString& target, const QString& rest) {
+    QString remainder = rest;
+    const QString channel = channelFor(target, remainder, QStringLiteral("hop"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    session_.part(channel.toStdString(), remainder.toStdString());
+    session_.join(channel.toStdString());
+}
+
+// --- talking ---------------------------------------------------------------
+
+void MainWindow::cmdMsg(const QString& target, const QString& rest) {
+    const auto [to, body] = firstWord(rest);
+    if (to.isEmpty() || body.isEmpty()) {
+        usageError(target, QStringLiteral("msg"));
+        return;
+    }
+    session_.privmsg(to.toStdString(), body.toStdString());
+    if (findWindow(to) == nullptr && !session_.network().isChannel(to.toStdString())) {
+        openWindow(to, WindowKind::Query);
+    }
+    appendTo(to, LineKind::OwnMessage, qs(session_.network().myNick()), body);
+}
+
+void MainWindow::cmdNotice(const QString& target, const QString& rest) {
+    const auto [to, body] = firstWord(rest);
+    if (to.isEmpty() || body.isEmpty()) {
+        usageError(target, QStringLiteral("notice"));
+        return;
+    }
+    session_.notice(to.toStdString(), body.toStdString());
+    appendTo(to, LineKind::Notice, qs(session_.network().myNick()), body);
+}
+
+void MainWindow::cmdSay(const QString& target, const QString& rest) {
+    if (target.isEmpty()) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("No target for this window — try /join #channel"));
+        return;
+    }
+    session_.privmsg(target.toStdString(), rest.toStdString());
+    appendTo(target, LineKind::OwnMessage, qs(session_.network().myNick()), rest);
+}
+
+void MainWindow::cmdMe(const QString& target, const QString& rest) {
+    if (target.isEmpty()) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("No target for this window — try /join #channel"));
+        return;
+    }
+    session_.action(target.toStdString(), rest.toStdString());
+    appendTo(target, LineKind::Action, qs(session_.network().myNick()), rest);
+}
+
+void MainWindow::cmdDescribe(const QString& target, const QString& rest) {
+    const auto [to, body] = firstWord(rest);
+    if (to.isEmpty() || body.isEmpty()) {
+        usageError(target, QStringLiteral("describe"));
+        return;
+    }
+    session_.action(to.toStdString(), body.toStdString());
+    appendTo(to, LineKind::Action, qs(session_.network().myNick()), body);
+}
+
+void MainWindow::cmdAmsg(const QString& target, const QString& rest) {
+    if (rest.trimmed().isEmpty()) {
+        usageError(target, QStringLiteral("amsg"));
+        return;
+    }
+    if (session_.network().channels().empty()) {
+        appendTo(target, LineKind::Error, QString(), tr("You are not on any channel."));
+        return;
+    }
+    for (const Channel& channel : session_.network().channels()) {
+        session_.privmsg(channel.name(), rest.toStdString());
+        appendTo(qs(channel.name()), LineKind::OwnMessage, qs(session_.network().myNick()),
+                 rest);
+    }
+}
+
+void MainWindow::cmdAme(const QString& target, const QString& rest) {
+    if (rest.trimmed().isEmpty()) {
+        usageError(target, QStringLiteral("ame"));
+        return;
+    }
+    if (session_.network().channels().empty()) {
+        appendTo(target, LineKind::Error, QString(), tr("You are not on any channel."));
+        return;
+    }
+    for (const Channel& channel : session_.network().channels()) {
+        session_.action(channel.name(), rest.toStdString());
+        appendTo(qs(channel.name()), LineKind::Action, qs(session_.network().myNick()), rest);
+    }
+}
+
+void MainWindow::cmdQuery(const QString& target, const QString& rest) {
+    const auto [nick, body] = firstWord(rest);
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("query"));
+        return;
+    }
+    activateWindow(openWindow(nick, WindowKind::Query));
+    if (!body.isEmpty()) {
+        session_.privmsg(nick.toStdString(), body.toStdString());
+        appendTo(nick, LineKind::OwnMessage, qs(session_.network().myNick()), body);
+    }
+}
+
+// --- who you are -----------------------------------------------------------
+
+void MainWindow::cmdNick(const QString& target, const QString& rest) {
+    const QString nick = rest.trimmed();
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("nick"));
+        return;
+    }
+    session_.sendCommand("NICK", {nick.toStdString()});
+}
+
+void MainWindow::cmdAway(const QString& target, const QString& rest) {
+    Q_UNUSED(target);
+    // An AWAY with no reason is how the protocol spells "back", which is why
+    // /back below is the same command with nothing in it.
+    if (rest.trimmed().isEmpty()) {
+        session_.sendCommand("AWAY", {});
+    } else {
+        session_.sendCommand("AWAY", {rest.toStdString()}, true);
+    }
+}
+
+void MainWindow::cmdBack(const QString& target, const QString& rest) {
+    Q_UNUSED(target);
+    Q_UNUSED(rest);
+    session_.sendCommand("AWAY", {});
+}
+
+// --- channels --------------------------------------------------------------
+
+void MainWindow::cmdTopic(const QString& target, const QString& rest) {
+    QString remainder = rest;
+    const QString channel = channelFor(target, remainder, QStringLiteral("topic"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    if (remainder.isEmpty()) {
+        session_.sendCommand("TOPIC", {channel.toStdString()});
+    } else {
+        session_.sendCommand("TOPIC", {channel.toStdString(), remainder.toStdString()}, true);
+    }
+}
+
+void MainWindow::cmdNames(const QString& target, const QString& rest) {
+    const QString channel = rest.trimmed().isEmpty() ? target : rest.trimmed();
+    if (channel.isEmpty()) {
+        usageError(target, QStringLiteral("names"));
+        return;
+    }
+    session_.sendCommand("NAMES", {channel.toStdString()});
+}
+
+void MainWindow::cmdList(const QString& target, const QString& rest) {
+    Q_UNUSED(target);
+    if (rest.trimmed().isEmpty()) {
+        session_.sendCommand("LIST", {});
+        return;
+    }
+    session_.sendCommand("LIST", {rest.trimmed().toStdString()});
+}
+
+void MainWindow::cmdInvite(const QString& target, const QString& rest) {
+    auto [nick, remainder] = firstWord(rest);
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("invite"));
+        return;
+    }
+    const QString channel = channelFor(target, remainder, QStringLiteral("invite"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    session_.sendCommand("INVITE", {nick.toStdString(), channel.toStdString()});
+}
+
+void MainWindow::cmdKick(const QString& target, const QString& rest) {
+    QString remainder = rest;
+    const QString channel = channelFor(target, remainder, QStringLiteral("kick"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    const auto [nick, reason] = firstWord(remainder);
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("kick"));
+        return;
+    }
+    if (reason.isEmpty()) {
+        session_.sendCommand("KICK", {channel.toStdString(), nick.toStdString()});
+    } else {
+        session_.sendCommand("KICK",
+                             {channel.toStdString(), nick.toStdString(), reason.toStdString()},
+                             true);
+    }
+}
+
+void MainWindow::cmdMode(const QString& target, const QString& rest) {
+    QString remainder = rest.trimmed();
+    if (remainder.isEmpty()) {
+        // Bare /mode in a channel window asks what the modes are, which is the
+        // question a bare /mode is usually meant to be.
+        if (!target.isEmpty() && session_.network().isChannel(target.toStdString())) {
+            session_.sendCommand("MODE", {target.toStdString()});
+            return;
+        }
+        usageError(target, QStringLiteral("mode"));
+        return;
+    }
+
+    std::vector<std::string> params;
+    const auto [head, tail] = firstWord(remainder);
+    // A first word that is neither a channel nor a mode string is a nick, and
+    // MODE takes it as the target either way; only a leading +/- means the
+    // target was left out and this window is it.
+    if (head.startsWith(QLatin1Char('+')) || head.startsWith(QLatin1Char('-'))) {
+        if (target.isEmpty()) {
+            usageError(target, QStringLiteral("mode"));
+            return;
+        }
+        params.push_back(target.toStdString());
+        remainder = rest.trimmed();
+    } else {
+        params.push_back(head.toStdString());
+        remainder = tail;
+    }
+    for (const QString& word :
+         remainder.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        params.push_back(word.toStdString());
+    }
+    session_.sendCommand("MODE", params);
+}
+
+void MainWindow::applyPrefixMode(const QString& target, const QString& rest,
+                                 const QString& name, char mode, bool add) {
+    QString remainder = rest;
+    const QString channel = channelFor(target, remainder, name);
+    if (channel.isEmpty()) {
+        return;
+    }
+    const QStringList nicks = remainder.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (nicks.isEmpty()) {
+        usageError(target, name);
+        return;
+    }
+
+    // MODES says how many mode changes the server will take in one line. Going
+    // over it gets the tail silently dropped, so the list is sent in batches.
+    const int batch = std::max(1, session_.network().isupport().number("MODES", 3));
+    for (int start = 0; start < nicks.size(); start += batch) {
+        const QStringList slice = nicks.mid(start, batch);
+        std::vector<std::string> params;
+        params.push_back(channel.toStdString());
+        params.push_back((add ? "+" : "-") + std::string(slice.size(), mode));
+        for (const QString& nick : slice) {
+            params.push_back(nick.toStdString());
+        }
+        session_.sendCommand("MODE", params);
+    }
+}
+
+void MainWindow::cmdOp(const QString& target, const QString& rest) {
+    applyPrefixMode(target, rest, QStringLiteral("op"), 'o', true);
+}
+
+void MainWindow::cmdDeop(const QString& target, const QString& rest) {
+    applyPrefixMode(target, rest, QStringLiteral("deop"), 'o', false);
+}
+
+void MainWindow::cmdVoice(const QString& target, const QString& rest) {
+    applyPrefixMode(target, rest, QStringLiteral("voice"), 'v', true);
+}
+
+void MainWindow::cmdDevoice(const QString& target, const QString& rest) {
+    applyPrefixMode(target, rest, QStringLiteral("devoice"), 'v', false);
+}
+
+// --- looking things up -----------------------------------------------------
+
+void MainWindow::cmdWhois(const QString& target, const QString& rest) {
+    runWhois(target, rest);
+}
+
+void MainWindow::cmdWhowas(const QString& target, const QString& rest) {
+    const QString nick = rest.trimmed();
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("whowas"));
+        return;
+    }
+    session_.sendCommand("WHOWAS", {nick.toStdString()});
+}
+
+void MainWindow::cmdCtcp(const QString& target, const QString& rest) {
+    const auto [to, remainder] = firstWord(rest);
+    const auto [request, args] = firstWord(remainder);
+    if (to.isEmpty() || request.isEmpty()) {
+        usageError(target, QStringLiteral("ctcp"));
+        return;
+    }
+    QString body = request.toUpper();
+    if (!args.isEmpty()) {
+        body += QLatin1Char(' ') + args;
+    }
+    session_.privmsg(to.toStdString(), "\x01" + body.toStdString() + "\x01");
+    appendTo(target, LineKind::Server, QString(),
+             tr("[ctcp] %1 to %2").arg(body, to));
+}
+
+void MainWindow::cmdPing(const QString& target, const QString& rest) {
+    const QString nick = rest.trimmed();
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("ping"));
+        return;
+    }
+    // Seconds, because that is what the reply is compared against by every
+    // other client that will ever answer this.
+    const QString stamp = QString::number(QDateTime::currentSecsSinceEpoch());
+    session_.privmsg(nick.toStdString(), "\x01PING " + stamp.toStdString() + "\x01");
+    appendTo(target, LineKind::Server, QString(), tr("[ctcp] PING to %1").arg(nick));
+}
+
+// --- windows and the session ----------------------------------------------
+
+void MainWindow::cmdClear(const QString& target, const QString& rest) {
+    Q_UNUSED(rest);
+    if (ChatWindow* window = findWindow(target)) {
+        window->chatView()->clear();
+    }
+}
+
+void MainWindow::cmdClose(const QString& target, const QString& rest) {
+    Q_UNUSED(rest);
+    closeWindow(target);
+}
+
+void MainWindow::cmdServer(const QString& target, const QString& rest) {
+    runConnectCommand(target, rest);
+}
+
+void MainWindow::cmdHelp(const QString& target, const QString& rest) {
+    Q_UNUSED(rest);
+    showHelp(target);
+}
+
+void MainWindow::cmdRaw(const QString& target, const QString& rest) {
+    const ParseResult parsed = parse(rest.toStdString());
+    if (!parsed.ok()) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("Unparseable: %1").arg(qs(std::string(describe(parsed.error)))));
+        return;
+    }
+    session_.send(parsed.message);
+}
+
+void MainWindow::cmdDisconnect(const QString& target, const QString& rest) {
+    Q_UNUSED(rest);
+    if (!connection_.isConnected()) {
+        appendTo(target, LineKind::Error, QString(), tr("Not connected."));
+        return;
+    }
+    connection_.disconnectFromServer();
+}
+
+void MainWindow::cmdQuit(const QString& target, const QString& rest) {
+    Q_UNUSED(target);
+    quitting_ = true;
+    session_.quit(rest.isEmpty() ? "MiracleIRC" : rest.toStdString());
+    close();
 }
 
 void MainWindow::runWhois(const QString& target, const QString& nick) {
@@ -753,6 +1239,51 @@ bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringLi
     }
 }
 
+bool MainWindow::showListNumeric(int code, const QString& text,
+                                 const QStringList& params) {
+    // These are the numerics whose useful content is in the parameters rather
+    // than the trailing text. The generic fallback prints only the trailing
+    // text, which for a LIST reply is the topic with the channel name and the
+    // member count thrown away — an answer to a question nobody asked.
+    switch (code) {
+        case 321:  // RPL_LISTSTART
+            appendTo(kStatusKey, LineKind::Server, QString(), tr("Channel list:"));
+            return true;
+
+        case 322: {  // RPL_LIST: <me> <channel> <visible> :<topic>
+            if (params.size() < 3) {
+                return false;
+            }
+            const QString channel = params.at(1);
+            const QString users = params.at(2);
+            if (text.isEmpty()) {
+                appendTo(kStatusKey, LineKind::Server, QString(),
+                         tr("%1 (%2)").arg(channel, users));
+            } else {
+                appendTo(kStatusKey, LineKind::Server, QString(),
+                         tr("%1 (%2) — %3").arg(channel, users, text));
+            }
+            return true;
+        }
+
+        case 323:  // RPL_LISTEND
+            appendTo(kStatusKey, LineKind::Server, QString(), tr("End of channel list."));
+            return true;
+
+        case 341: {  // RPL_INVITING: <me> <nick> <channel>, no trailing text at all
+            if (params.size() < 3) {
+                return false;
+            }
+            appendTo(params.at(2), LineKind::Server, QString(),
+                     tr("Invited %1 to %2").arg(params.at(1), params.at(2)));
+            return true;
+        }
+
+        default:
+            return false;
+    }
+}
+
 void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
     const QStringList words = rest.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (words.isEmpty()) {
@@ -831,32 +1362,24 @@ void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
 }
 
 void MainWindow::showHelp(const QString& target) {
-    // The input box promises /help, so it exists. It lists what runCommand
-    // actually handles — if the two drift apart, this is the one that lies.
-    static const char* const kHelp[] = {
-        "/join #channel            join a channel (/j)",
-        "/part [#channel]          leave this channel, or the one named",
-        "/msg <target> <text>      send to a nick or channel without opening a window (/m)",
-        "/me <text>                send an action to this window",
-        "/query <nick>             open a private window",
-        "/nick <nick>              change nickname",
-        "/topic [text]             show this channel's topic, or set it",
-        "/names [#channel]         list the users on a channel",
-        "/whois <nick>             look a user up",
-        "/server <host>[:port] [port] [-plain] [-insecure]",
-        "                          connect; -plain drops TLS, -insecure trusts the",
-        "                          certificate without asking (/connect)",
-        "/clear                    empty this window's scrollback",
-        "/close                    close this window",
-        "/raw <line>               send a protocol line as typed",
-        "/quit [reason]            disconnect and exit",
-        "//text                    send a line that starts with a slash",
-    };
-
+    // Printed straight out of the command table, so this cannot describe a
+    // command that is not there or miss one that is.
     appendTo(target, LineKind::Server, QString(), tr("Commands:"));
-    for (const char* line : kHelp) {
-        appendTo(target, LineKind::Server, QString(), QString::fromLatin1(line));
+
+    std::size_t width = 0;
+    for (const CommandSpec& spec : commandTable()) {
+        width = std::max(width, std::strlen(spec.usage));
     }
+
+    for (const CommandSpec& spec : commandTable()) {
+        const QString usage = QString::fromLatin1(spec.usage);
+        appendTo(target, LineKind::Server, QString(),
+                 QStringLiteral("%1  %2")
+                     .arg(usage, -static_cast<int>(width))
+                     .arg(QString::fromLatin1(spec.summary)));
+    }
+    appendTo(target, LineKind::Server, QString(),
+             tr("//text                     send a line that starts with a slash"));
 }
 
 // --- chrome ---------------------------------------------------------------

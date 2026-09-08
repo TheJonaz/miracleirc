@@ -15,6 +15,22 @@ Working towards 0.1.0, which lands with F4.
 
 ### Added
 
+- **A full command set.** The client now understands the everyday mIRC
+  commands: `/away` and `/back`, `/kick`, `/mode`, `/op` `/deop` `/voice`
+  `/devoice`, `/invite`, `/notice`, `/list`, `/whowas`, `/ctcp`, `/ping`,
+  `/say`, `/describe`, `/amsg` and `/ame`, `/hop`, `/partall`, `/disconnect`,
+  and the usual aliases (`/k`, `/w`, `/leave`, `/cycle`, `/quote`, `/exit`).
+  They live in one table that both the dispatcher and `/help` read, so a
+  command that exists is documented and one that is documented exists.
+- **IRCv3 capability negotiation.** `CAP LS 302` now opens registration, and
+  the client requests `multi-prefix`, `userhost-in-names` and `cap-notify`
+  when they are offered — the only ones something acts on — handling the
+  multiline LS, ACK, NAK, and mid-session NEW and DEL. A server that does not
+  speak CAP is unaffected. NAMES replies keep every prefix a user holds and
+  fill in user and host when the server sends them.
+- **An mIRC theme**, under View and as `--mirc`: black on white with the
+  event colours taken from mIRC's own sixteen, measured from a running
+  instance rather than guessed.
 - **Settings**, under View, with an ident (RFC 1413) page: reports whether a
   daemon is installed, whether its unit is enabled and running, and whether
   anything is actually listening on port 113, and offers to install or enable
@@ -34,6 +50,9 @@ Working towards 0.1.0, which lands with F4.
 
 ### Changed
 
+- **The application icon** was redrawn: the channel hash cut large into the
+  dark tile, with the spark struck into the corner and the speech bubble
+  dropped, so the mark stays legible down to 16px.
 - **`/whois` answers in the window it was asked from**, formatted from the
   numerics rather than printed as bare server text, instead of landing in the
   status window.

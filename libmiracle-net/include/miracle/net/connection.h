@@ -41,6 +41,12 @@ public:
     void connectToServer(const QString& host, std::uint16_t port, bool useTls);
     void disconnectFromServer();
 
+    /// Pushes anything buffered on the socket out to the network, blocking
+    /// briefly until it is written. Needed on the way out: a QUIT written just
+    /// before the event loop stops would otherwise sit in the buffer and die
+    /// with the process, and the servers we are leaving would never see it.
+    void flush();
+
     [[nodiscard]] bool isConnected() const;
 
     /// Accept a server certificate that does not validate. Off by default;

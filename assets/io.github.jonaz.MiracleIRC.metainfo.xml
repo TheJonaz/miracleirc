@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<component type="desktop-application">
+  <id>io.github.jonaz.MiracleIRC</id>
+
+  <!-- The name a person reads. The package is "miracleirc" and the binary
+       "miracle" because those namespaces are lower-case; this is not bound by
+       them, and is what Software Manager and GNOME Software show. -->
+  <name>Miracle IRC</name>
+  <summary>An mIRC-shaped IRC client for Linux</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <description>
+    <p>
+      Miracle IRC is a feature clone of mIRC's interface for Linux, written in
+      C++20 against Qt 6. Nothing is decompiled or copied from mIRC: the
+      behaviour is reimplemented from the public protocol specifications and
+      mIRC's own documentation, and the icons are drawn from scratch.
+    </p>
+    <p>
+      It speaks the everyday IRC commands, negotiates IRCv3 capabilities,
+      renders the full mIRC colour palette, and ships an mIRC-styled theme
+      alongside its own light and dark ones.
+    </p>
+  </description>
+
+  <!-- Ties this metadata to the desktop entry, so the two describe one app. -->
+  <launchable type="desktop-id">miracleirc.desktop</launchable>
+
+  <categories>
+    <category>Network</category>
+    <category>Chat</category>
+    <category>IRCClient</category>
+  </categories>
+
+  <keywords>
+    <keyword>IRC</keyword>
+    <keyword>Chat</keyword>
+    <keyword>mIRC</keyword>
+    <keyword>Messaging</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/jonaz/miracleirc</url>
+
+  <developer id="io.thern">
+    <name>jonaz</name>
+  </developer>
+
+  <!-- An IRC client is an open channel to other people: unmoderated chat. -->
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+
+  <provides>
+    <binary>miracle</binary>
+  </provides>
+
+  <!-- Normally the distro's metadata generator adds this from the package
+       that ships the file. This app is served from a third-party apt repo
+       that runs no such generator, so it is named here, which is what lets
+       Software Manager tie the component to the installed `miracleirc`. -->
+  <pkgname>miracleirc</pkgname>
+</component>

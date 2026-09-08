@@ -93,6 +93,18 @@ void Connection::disconnectFromServer() {
     socket_->disconnectFromHost();
 }
 
+void Connection::flush() {
+    if (!isConnected()) {
+        return;
+    }
+    // flush() hands the buffered bytes (encrypting them first on a TLS socket)
+    // to the kernel; waitForBytesWritten blocks until they are actually gone,
+    // capped so a wedged socket cannot hang the shutdown. This is a rare,
+    // deliberate synchronous wait — only on the way out.
+    socket_->flush();
+    socket_->waitForBytesWritten(1000);
+}
+
 bool Connection::isConnected() const {
     return socket_ != nullptr && socket_->state() == QAbstractSocket::ConnectedState;
 }

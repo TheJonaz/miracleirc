@@ -150,6 +150,11 @@ if(MIRACLE_BUILD_QT)
     install(FILES assets/miracleirc.desktop
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
 
+    # AppStream metadata, so Software Manager and GNOME Software show the app
+    # under its proper name rather than the lower-case package name.
+    install(FILES assets/io.github.jonaz.MiracleIRC.metainfo.xml
+        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/metainfo")
+
     # The whole hicolor tree at once: every size the SVG was rendered to,
     # plus the SVG itself for shells that would rather scale it themselves.
     install(DIRECTORY assets/icons/hicolor

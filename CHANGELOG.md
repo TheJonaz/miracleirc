@@ -15,6 +15,9 @@ Working towards 0.1.0, which lands with F4.
 
 ### Added
 
+- **AppStream metadata**, so Software Manager and GNOME Software list the app
+  as **Miracle IRC** with its summary and description, tied to the desktop
+  entry and the `miracleirc` package.
 - **A toolbar of icons**, in mIRC's spirit and drawn from scratch: Connect
   (a lightning bolt that turns to a stopped bolt for Disconnect once a session
   is up), Options, Channel list (a `/list`), and Favourites — a dropdown of
@@ -88,6 +91,12 @@ Working towards 0.1.0, which lands with F4.
 
 ### Fixed
 
+- **The QUIT message on close now actually reaches the server.** It was
+  written to the socket buffer and then lost when the event loop stopped a
+  moment later; the socket is now flushed on the way out. The client also
+  leaves a signature — `Miracle IRC <version> - https://miracle.thern.io` —
+  as its default QUIT reason when closing, disconnecting, or on a bare
+  `/quit`; `/quit <reason>` still overrides it.
 - A connection attempt left in `SYN-SENT` against a dead address is now
   aborted before the next one starts, rather than racing it.
 

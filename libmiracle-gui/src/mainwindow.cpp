@@ -57,6 +57,17 @@ const QString kStatusKey = QString();
 /// capitalised, wherever it speaks for itself.
 const QString kDisplayName = QStringLiteral("Miracle IRC");
 
+/// The QUIT reason the client sends when it leaves on its own — closing,
+/// disconnecting from the toolbar or menu, or a bare `/quit`. It names the
+/// client and its version and points at its home, the small signature an IRC
+/// client leaves in the channels it departs. A `/quit <reason>` overrides it.
+std::string defaultQuitMessage() {
+    return QStringLiteral("%1 %2 - https://miracle.thern.io")
+        .arg(kDisplayName,
+             QString::fromUtf8(kVersion.data(), static_cast<qsizetype>(kVersion.size())))
+        .toStdString();
+}
+
 FormattedText formatted(const QString& text) {
     return parseFormatting(text.toStdString());
 }
@@ -187,7 +198,7 @@ void MainWindow::buildMenus() {
     connect(file->addAction(tr("&Connect...")), &QAction::triggered, this,
             [this]() { showConnectDialog(); });
     connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this,
-            [this]() { session_.quit("MiracleIRC"); });
+            [this]() { session_.quit(defaultQuitMessage()); });
     file->addSeparator();
     QAction* quit = file->addAction(tr("E&xit"));
     quit->setShortcut(QKeySequence::Quit);
@@ -299,7 +310,7 @@ void MainWindow::toggleConnection() {
     if (connection_.isConnected()) {
         // A user-initiated quit, so the window stays open afterwards — this is
         // not the app closing, only the link dropping.
-        session_.quit("MiracleIRC");
+        session_.quit(defaultQuitMessage());
         connection_.disconnectFromServer();
     } else {
         showConnectDialog();
@@ -1266,7 +1277,7 @@ void MainWindow::cmdDisconnect(const QString& target, const QString& rest) {
 void MainWindow::cmdQuit(const QString& target, const QString& rest) {
     Q_UNUSED(target);
     quitting_ = true;
-    session_.quit(rest.isEmpty() ? "MiracleIRC" : rest.toStdString());
+    session_.quit(rest.isEmpty() ? defaultQuitMessage() : rest.toStdString());
     close();
 }
 
@@ -1910,7 +1921,7 @@ void MainWindow::offerRestart() {
     if (QProcess::startDetached(program, {})) {
         quitting_ = true;
         if (connection_.isConnected()) {
-            session_.quit("MiracleIRC");
+            session_.quit(defaultQuitMessage());
         }
         close();
     } else {
@@ -1923,8 +1934,12 @@ void MainWindow::offerRestart() {
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (!quitting_ && connection_.isConnected()) {
         quitting_ = true;
-        session_.quit("MiracleIRC");
+        session_.quit(defaultQuitMessage());
     }
+    // Whether the QUIT was written just above or by the command that asked to
+    // close, it is still sitting in the socket buffer; push it out before the
+    // event loop that would have flushed it stops.
+    connection_.flush();
     event->accept();
     QApplication::quit();
 }

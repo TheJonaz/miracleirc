@@ -63,6 +63,11 @@ Working towards 0.1.0, which lands with F4.
 
 ### Changed
 
+- **The application presents itself as "Miracle IRC"** — spaced and
+  capitalised — wherever it speaks for itself: the in-app update mark and
+  restart prompt, the desktop entry's name, and the lead of the package
+  synopsis that apt tools and Update Manager show. The binary stays `miracle`
+  and the package `miracleirc`, lower case as those namespaces require.
 - **A dev build's version now carries its commit date**, e.g.
   `0.1.0~dev20260908120618`, so that one dev build sorts newer than the last
   and apt — and Update Manager — will offer it as an upgrade. It is the

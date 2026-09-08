@@ -51,6 +51,12 @@ namespace {
 /// that owns everything with no target of its own.
 const QString kStatusKey = QString();
 
+/// The name to show a person. The binary is `miracle` and the package is
+/// `miracleirc`, both lower case because that is what those namespaces
+/// require; this is how the application asks to be *read*, spaced and
+/// capitalised, wherever it speaks for itself.
+const QString kDisplayName = QStringLiteral("Miracle IRC");
+
 FormattedText formatted(const QString& text) {
     return parseFormatting(text.toStdString());
 }
@@ -1756,11 +1762,11 @@ void MainWindow::showUpdateMark(const UpdateInfo& info) {
     // and the tooltip carries the detail the status line has no room for.
     statusUpdate_->setText(
         QStringLiteral("<a href=\"update\" style=\"color:%1;text-decoration:none\">"
-                       "&#9650; %2 %3</a>")
-            .arg(theme_.link.name(), tr("Update to"), info.version));
+                       "&#9650; %2</a>")
+            .arg(theme_.link.name(), tr("Update %1").arg(kDisplayName)));
     statusUpdate_->setToolTip(
-        tr("Version %1 (%2) is available. Click to download and install.")
-            .arg(info.version, info.build));
+        tr("%1 %2 (%3) is available. Click to download and install.")
+            .arg(kDisplayName, info.version, info.build));
     statusUpdate_->show();
 }
 
@@ -1792,7 +1798,8 @@ void MainWindow::startUpdateDownload() {
 
 void MainWindow::onUpdateDownloadProgress(qint64 received, qint64 total) {
     if (total > 0) {
-        statusUpdate_->setText(tr("&#9650; Downloading update… %1%")
+        statusUpdate_->setText(tr("&#9650; Downloading %1… %2%")
+                                   .arg(kDisplayName)
                                    .arg(received * 100 / total));
     }
 }
@@ -1837,7 +1844,7 @@ void MainWindow::onUpdateDownloadFinished(QNetworkReply* reply,
 }
 
 void MainWindow::installUpdate(const QString& debPath) {
-    statusUpdate_->setText(tr("&#9650; Installing update…"));
+    statusUpdate_->setText(tr("&#9650; Installing %1…").arg(kDisplayName));
 
     // The same road the ident page takes for a privileged step: pkexec, with
     // the command it will run shown to the user first.
@@ -1887,9 +1894,9 @@ void MainWindow::offerRestart() {
     // now that a new version is installed, which is a real either/or with
     // consequences for whatever they are in the middle of.
     const auto choice = QMessageBox::question(
-        this, tr("Update installed"),
-        tr("Version %1 has been installed. Restart MiracleIRC now to run it?")
-            .arg(pendingUpdate_.version),
+        this, tr("%1 updated").arg(kDisplayName),
+        tr("%1 %2 has been installed. Restart %1 now to run it?")
+            .arg(kDisplayName, pendingUpdate_.version),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
 
     if (choice != QMessageBox::Yes) {
@@ -1908,8 +1915,8 @@ void MainWindow::offerRestart() {
         close();
     } else {
         appendTo(kStatusKey, LineKind::Error, QString(),
-                 tr("Could not restart automatically — quit and start MiracleIRC "
-                    "again to run the new version."));
+                 tr("Could not restart automatically — quit and start %1 "
+                    "again to run the new version.").arg(kDisplayName));
     }
 }
 

@@ -167,7 +167,11 @@ set(MIRACLE_PACKAGE_MAINTAINER "jonaz <info@thern.io>"
 
 set(CPACK_PACKAGE_NAME "miracleirc")
 set(CPACK_PACKAGE_VERSION "${MIRACLE_DEB_VERSION}")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
+# Leads with the display name, because this synopsis is the one human-readable
+# line apt tools show beside the package: `apt show`, and Update Manager's row.
+# The package is named `miracleirc` there — lower case, as Debian requires — so
+# this line is the only place "Miracle IRC" can be read in those tools.
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Miracle IRC — an mIRC-shaped IRC client for Linux")
 set(CPACK_PACKAGE_HOMEPAGE_URL "${PROJECT_HOMEPAGE_URL}")
 set(CPACK_PACKAGE_CONTACT "${MIRACLE_PACKAGE_MAINTAINER}")
 set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENSE")

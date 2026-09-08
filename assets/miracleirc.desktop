@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=MiracleIRC
+Name=Miracle IRC
 GenericName=IRC Client
 Comment=An mIRC-shaped IRC client
 Exec=miracle %u

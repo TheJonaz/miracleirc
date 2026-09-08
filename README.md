@@ -44,11 +44,18 @@ version number is written. CMake generates `miracle/version.h` from it, and
 `--version`, the About box and the Debian package all read that — a number
 that appears in two places is a number that will disagree with itself.
 
-Builds between releases carry a pre-release suffix and the commit they came
-from: `0.1.0-dev (g1a2b3c4)`. Clearing `MIRACLE_VERSION_PRERELEASE` makes a
-release build. The Debian version spells the suffix with a tilde,
-`0.1.0~dev`, because dpkg orders `~` before everything, so a development
-build never looks newer than the release it precedes.
+Builds between releases carry a pre-release suffix, the commit's date, and
+the commit itself: `0.1.0-dev.20260908120618 (g1a2b3c4)`. Clearing
+`MIRACLE_VERSION_PRERELEASE` makes a release build. The Debian version spells
+the suffix with a tilde, `0.1.0~dev20260908120618`, because dpkg orders `~`
+before everything, so a development build never looks newer than the release
+it precedes.
+
+The date is what lets one dev build upgrade to the next: without it every
+`0.1.0~dev` is the same version to apt, and Update Manager would never offer a
+newer build. It is the commit's own date in UTC, not the wall clock at build
+time, so rebuilding a commit reproduces its version rather than minting a new
+one — and a later commit always sorts newer.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 

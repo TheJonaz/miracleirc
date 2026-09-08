@@ -19,22 +19,11 @@ project(MiracleIRC
 set(MIRACLE_VERSION_PRERELEASE "dev"
     CACHE STRING "Pre-release suffix; empty for a release build")
 
-if(MIRACLE_VERSION_PRERELEASE)
-    set(MIRACLE_VERSION "${PROJECT_VERSION}-${MIRACLE_VERSION_PRERELEASE}")
-    set(MIRACLE_IS_RELEASE false)
-    # Debian orders '~' before everything, including the empty string, so
-    # 0.1.0~dev upgrades cleanly to 0.1.0. A '-' here would sort *after* it.
-    set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}~${MIRACLE_VERSION_PRERELEASE}")
-else()
-    set(MIRACLE_VERSION "${PROJECT_VERSION}")
-    set(MIRACLE_IS_RELEASE true)
-    set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}")
-endif()
-
-# The build id is resolved when CMake configures, so the tree is watched for
-# the two files that change when HEAD moves — otherwise a build made after a
-# commit would still claim the previous one.
+# The build id and the build date are both resolved when CMake configures, so
+# the tree is watched for the two files that change when HEAD moves —
+# otherwise a build made after a commit would still claim the previous one.
 set(MIRACLE_BUILD_ID "")
+set(MIRACLE_BUILD_DATE "")
 find_package(Git QUIET)
 if(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
     execute_process(
@@ -43,9 +32,51 @@ if(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
         OUTPUT_VARIABLE MIRACLE_BUILD_ID
         OUTPUT_STRIP_TRAILING_WHITESPACE
         ERROR_QUIET)
+    # The commit's own date, in UTC, as one sortable number (YYYYMMDDhhmmss).
+    # Deliberately the commit date and not the wall clock: the same commit then
+    # always produces the same version, so rebuilding it never manufactures a
+    # new one for apt to chase, while a later commit always sorts newer.
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env TZ=UTC
+                "${GIT_EXECUTABLE}" show -s --format=%cd
+                --date=format-local:%Y%m%d%H%M%S HEAD
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        OUTPUT_VARIABLE MIRACLE_BUILD_DATE
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/.git/HEAD"
         "${PROJECT_SOURCE_DIR}/.git/index")
+endif()
+
+# project(VERSION) is the single source of truth; everything here decorates it.
+#
+# 0.1.0 lands with F4. Until it does every build calls itself "0.1.0-dev",
+# which sorts before "0.1.0" in both semver and dpkg — an unreleased build
+# must never look newer than the release it precedes.
+#
+# A dev build also carries its commit date, because without it every
+# "0.1.0~dev" is the same version to apt, and Update Manager would never see a
+# newer build as an upgrade. The date keeps the '~dev' that holds the build
+# below 0.1.0, and adds a trailing number that only ever grows, so each dev
+# build upgrades cleanly to the next and still yields to the release.
+if(MIRACLE_VERSION_PRERELEASE)
+    set(MIRACLE_IS_RELEASE false)
+    if(MIRACLE_BUILD_DATE)
+        set(MIRACLE_VERSION
+            "${PROJECT_VERSION}-${MIRACLE_VERSION_PRERELEASE}.${MIRACLE_BUILD_DATE}")
+        set(MIRACLE_DEB_VERSION
+            "${PROJECT_VERSION}~${MIRACLE_VERSION_PRERELEASE}${MIRACLE_BUILD_DATE}")
+    else()
+        # No git to date the build from — a bare source tree. Fall back to the
+        # undated form rather than invent a date.
+        set(MIRACLE_VERSION "${PROJECT_VERSION}-${MIRACLE_VERSION_PRERELEASE}")
+        set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}~${MIRACLE_VERSION_PRERELEASE}")
+    endif()
+else()
+    set(MIRACLE_IS_RELEASE true)
+    set(MIRACLE_VERSION "${PROJECT_VERSION}")
+    set(MIRACLE_DEB_VERSION "${PROJECT_VERSION}")
 endif()
 
 if(MIRACLE_BUILD_ID)

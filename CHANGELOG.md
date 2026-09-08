@@ -63,6 +63,11 @@ Working towards 0.1.0, which lands with F4.
 
 ### Changed
 
+- **A dev build's version now carries its commit date**, e.g.
+  `0.1.0~dev20260908120618`, so that one dev build sorts newer than the last
+  and apt — and Update Manager — will offer it as an upgrade. It is the
+  commit's own UTC date, not the build clock, so rebuilding a commit
+  reproduces its version. Still below `0.1.0`, which lands at F4.
 - **The application icon** was redrawn: the channel hash cut large into the
   dark tile, with the spark struck into the corner and the speech bubble
   dropped, so the mark stays legible down to 16px.

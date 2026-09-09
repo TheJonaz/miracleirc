@@ -185,6 +185,14 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
     // connected. Fire-and-forget; the answer arrives on a signal.
     QTimer::singleShot(4000, this, &MainWindow::checkForUpdate);
 
+    // And once an hour thereafter, so a client left running for days still
+    // learns about a new build without a restart. The check is silent unless
+    // it finds something, and ignores a call while one is already in flight.
+    auto* updateTimer = new QTimer(this);
+    updateTimer->setInterval(60 * 60 * 1000);  // one hour
+    connect(updateTimer, &QTimer::timeout, this, &MainWindow::checkForUpdate);
+    updateTimer->start();
+
     // The theme chosen last time, restored. A --light/--mirc flag on the
     // command line still overrides this afterwards, in main().
     QSettings settings;

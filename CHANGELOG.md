@@ -84,6 +84,7 @@ Working towards 0.1.0, which lands with F4.
 - **The mIRC theme uses Fixedsys at 9pt**, mIRC's own default, with a
   fixed-pitch fallback where Fixedsys is not installed. Dark and Light keep
   the system's monospace face.
+- **The update check also runs once an hour**, not only at startup, so a client left running for days learns about a new build without a restart. It stays silent unless it finds one.
 - **The update check reads the apt repository's Packages index** — the same
   source apt uses — instead of a hand-maintained manifest, so it can no
   longer drift out of sync, and it offers an update only for a genuinely newer

@@ -2,55 +2,19 @@
 
 #include "miracle/gui/connectdialog.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QUrl>
 #include <QVBoxLayout>
 
 namespace miracle::gui {
-namespace {
-
-/// Splits the server field into host, port and TLS, mIRC-style: "host",
-/// "host:6667" (a plain port), or "host:+6697" (the + meaning TLS). A bare
-/// host, or one with no port, is TLS on 6697.
-struct Address {
-    QString host;
-    std::uint16_t port = ConnectDialog::kTlsPort;
-    bool tls = true;
-};
-
-Address parseAddress(const QString& text) {
-    Address out;
-    QString s = text.trimmed();
-    const int colon = s.lastIndexOf(QLatin1Char(':'));
-    // lastIndexOf, and guard against an IPv6 literal's own colons by only
-    // treating a trailing ":port" (all digits, maybe a +) as a port.
-    if (colon > 0) {
-        QString portPart = s.mid(colon + 1);
-        bool plus = portPart.startsWith(QLatin1Char('+'));
-        if (plus) {
-            portPart = portPart.mid(1);
-        }
-        bool ok = false;
-        const uint p = portPart.toUInt(&ok);
-        if (ok && p >= 1 && p <= 65535) {
-            out.host = s.left(colon);
-            out.port = static_cast<std::uint16_t>(p);
-            // A "+" forces TLS; otherwise the conventional 6697 is TLS and
-            // everything else is plain.
-            out.tls = plus || p == ConnectDialog::kTlsPort;
-            return out;
-        }
-    }
-    out.host = s;
-    return out;
-}
-
-}  // namespace
 
 ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Connect"));
@@ -67,7 +31,23 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     server_ = new QComboBox(this);
     server_->setEditable(true);
     server_->setInsertPolicy(QComboBox::NoInsert);
-    server_->lineEdit()->setPlaceholderText(tr("irc.example.net or host:+6697"));
+    server_->lineEdit()->setPlaceholderText(tr("irc.example.net"));
+
+    port_ = new QSpinBox(this);
+    port_->setRange(1, 65535);
+    port_->setValue(kTlsPort);
+    port_->setMaximumWidth(90);
+
+    ssl_ = new QCheckBox(tr("SSL/TLS"), this);
+    ssl_->setChecked(true);
+
+    // Port box and SSL switch share a row.
+    auto* portRow = new QHBoxLayout;
+    portRow->setContentsMargins(0, 0, 0, 0);
+    portRow->addWidget(port_);
+    portRow->addSpacing(14);
+    portRow->addWidget(ssl_);
+    portRow->addStretch();
 
     // The identity block, labels right-aligned as mIRC sets them.
     auto* form = new QFormLayout;
@@ -77,10 +57,8 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     form->addRow(tr("Name:"), name_);
     form->addRow(tr("Email:"), email_);
     form->addRow(tr("Server:"), server_);
+    form->addRow(tr("Port:"), portRow);
 
-    // The Connect action sits with the fields, above the dialog's own
-    // OK / Cancel / Help — mIRC has both, and they mean different things:
-    // Connect opens the connection, OK just keeps the identity.
     auto* connectBtn = new QPushButton(tr("Connect"), this);
     connectBtn->setDefault(true);
     connect(connectBtn, &QPushButton::clicked, this, [this]() {
@@ -106,7 +84,21 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     layout->addSpacing(8);
     layout->addWidget(buttons);
 
-    // Connect needs at least a nick and a server to do anything.
+    // Toggling SSL moves a port left at the other mode's default; a port the
+    // user typed is left alone.
+    connect(ssl_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on && port_->value() == kPlainPort) {
+            port_->setValue(kTlsPort);
+        } else if (!on && port_->value() == kTlsPort) {
+            port_->setValue(kPlainPort);
+        }
+    });
+
+    // A host pasted with a :port is split into the port box on the way out of
+    // the field.
+    connect(server_->lineEdit(), &QLineEdit::editingFinished, this,
+            &ConnectDialog::splitPastedPort);
+
     auto revalidate = [this, connectBtn]() {
         connectBtn->setEnabled(!nick_->text().trimmed().isEmpty() &&
                                !server_->currentText().trimmed().isEmpty());
@@ -114,6 +106,29 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     connect(nick_, &QLineEdit::textChanged, this, revalidate);
     connect(server_->lineEdit(), &QLineEdit::textChanged, this, revalidate);
     revalidate();
+}
+
+void ConnectDialog::splitPastedPort() {
+    QString text = server_->currentText().trimmed();
+    const int colon = text.lastIndexOf(QLatin1Char(':'));
+    if (colon <= 0) {
+        return;
+    }
+    QString portPart = text.mid(colon + 1);
+    const bool plus = portPart.startsWith(QLatin1Char('+'));
+    if (plus) {
+        portPart = portPart.mid(1);
+    }
+    bool ok = false;
+    const uint p = portPart.toUInt(&ok);
+    if (!ok || p < 1 || p > 65535) {
+        return;  // not a trailing port (an IPv6 literal, say) — leave it be
+    }
+    server_->setCurrentText(text.left(colon));
+    port_->setValue(static_cast<int>(p));
+    // A leading + forces TLS; otherwise the conventional 6697 is TLS and the
+    // rest are plain.
+    ssl_->setChecked(plus || p == kTlsPort);
 }
 
 QString ConnectDialog::nick() const {
@@ -141,30 +156,36 @@ void ConnectDialog::setIdentity(const QString& nick, const QString& alternative,
 }
 
 QString ConnectDialog::host() const {
-    return parseAddress(server_->currentText()).host;
+    // Defensive: strip a :port if one is still in the field (e.g. Connect was
+    // pressed before the field lost focus and split it).
+    QString text = server_->currentText().trimmed();
+    const int colon = text.lastIndexOf(QLatin1Char(':'));
+    if (colon > 0) {
+        QString portPart = text.mid(colon + 1);
+        if (portPart.startsWith(QLatin1Char('+'))) {
+            portPart = portPart.mid(1);
+        }
+        bool ok = false;
+        portPart.toUInt(&ok);
+        if (ok) {
+            return text.left(colon);
+        }
+    }
+    return text;
 }
 
 std::uint16_t ConnectDialog::port() const {
-    return parseAddress(server_->currentText()).port;
+    return static_cast<std::uint16_t>(port_->value());
 }
 
 bool ConnectDialog::useTls() const {
-    return parseAddress(server_->currentText()).tls;
+    return ssl_->isChecked();
 }
 
 void ConnectDialog::setServer(const QString& host, std::uint16_t port, bool useTls) {
-    // Round-trip the way parseAddress reads it: a bare host for the TLS
-    // default, "host:port" for a plain non-default, "host:+port" for TLS on a
-    // non-default port.
-    QString text = host;
-    if (port != kTlsPort || !useTls) {
-        text += QLatin1Char(':');
-        if (useTls) {
-            text += QLatin1Char('+');
-        }
-        text += QString::number(port);
-    }
-    server_->setCurrentText(text);
+    server_->setCurrentText(host);
+    port_->setValue(port);
+    ssl_->setChecked(useTls);
 }
 
 void ConnectDialog::setServerHistory(const QStringList& hosts) {

@@ -267,9 +267,6 @@ private:
     QString lastHost_ = QStringLiteral("irc.libera.chat");
     std::uint16_t lastPort_ = 6697;
     bool lastUseTls_ = true;
-    /// True once a server has been connected to and remembered, so Connect
-    /// can go straight there instead of opening the dialog.
-    bool hasSavedServer_ = false;
 
     /// Where the replies to the WHOIS now in flight should be written —
     /// the window it was asked from, so that looking someone up in a channel

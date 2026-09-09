@@ -71,6 +71,13 @@ Working towards 0.1.0, which lands with F4.
 
 ### Changed
 
+- **Connect opens a dialog shaped like mIRC's**: nickname, an alternative,
+  real name, and the address for ident, over a server field, with Connect and
+  OK / Cancel / Help beneath. The server field carries port and TLS the way
+  mIRC's does — `host`, `host:6667`, or `host:+6697` where the `+` means TLS.
+  The identity is applied to the session and remembered, and the last servers
+  fill the drop-down. The button no longer connects straight to the last
+  server; it opens this, prefilled.
 - **Settings is laid out like mIRC's Options**: a category tree on the left
   (Identd under Connect, Themes under Display), the page on the right, and
   OK / Cancel / Help along the bottom — Cancel undoes a theme picked live.

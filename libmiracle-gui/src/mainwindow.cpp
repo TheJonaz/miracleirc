@@ -199,7 +199,6 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
         lastPort_ = static_cast<std::uint16_t>(
             settings.value(QStringLiteral("server/port"), lastPort_).toUInt());
         lastUseTls_ = settings.value(QStringLiteral("server/tls"), lastUseTls_).toBool();
-        hasSavedServer_ = !lastHost_.isEmpty();
     }
 }
 
@@ -342,11 +341,9 @@ void MainWindow::toggleConnection() {
         // not the app closing, only the link dropping.
         session_.quit(defaultQuitMessage());
         connection_.disconnectFromServer();
-    } else if (hasSavedServer_) {
-        // Straight to the last server, the way mIRC's lightning reconnects.
-        // File → Connect… is still there to change it.
-        connectToServer(lastHost_, lastPort_, lastUseTls_);
     } else {
+        // The Connect dialog, prefilled with the last server so it is still
+        // one click to reconnect.
         showConnectDialog();
     }
 }
@@ -1604,7 +1601,7 @@ void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
     }
 
     if (port < 0) {
-        port = useTls ? ConnectDialog::kTlsPort : ConnectDialog::kPlainPort;
+        port = useTls ? 6697 : 6667;  // the conventional TLS and plain IRC ports
     }
     if (port < 1 || port > 65535) {
         appendTo(target, LineKind::Error, QString(), tr("Port out of range: %1").arg(port));
@@ -1696,7 +1693,6 @@ void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool u
     lastHost_ = host;
     lastPort_ = port;
     lastUseTls_ = useTls;
-    hasSavedServer_ = true;
 
     // Remembered across runs: the next launch's Connect goes straight here
     // without asking again. Only host, port and TLS — never the "trust an
@@ -1769,11 +1765,55 @@ bool MainWindow::confirmCertificate(const QString& host, const QList<QSslError>&
 
 void MainWindow::showConnectDialog() {
     ConnectDialog dialog(this);
-    dialog.setHost(lastHost_);
-    dialog.setUseTls(lastUseTls_);
-    dialog.setPort(lastPort_);
 
-    if (dialog.exec() == QDialog::Accepted && !dialog.host().isEmpty()) {
+    // Prefill the identity from what the session is set to, overlaid by
+    // whatever the dialog saved last time; and the server from the last one
+    // connected to, with the recent list in the drop-down.
+    QSettings settings;
+    const SessionConfig& cfg = session_.config();
+    const QString altDefault =
+        cfg.alternativeNicks.empty() ? QString() : qs(cfg.alternativeNicks.front());
+    dialog.setIdentity(
+        settings.value(QStringLiteral("identity/nick"), qs(cfg.nick)).toString(),
+        settings.value(QStringLiteral("identity/alt"), altDefault).toString(),
+        settings.value(QStringLiteral("identity/name"), qs(cfg.realName)).toString(),
+        settings.value(QStringLiteral("identity/user"), qs(cfg.user)).toString());
+    dialog.setServerHistory(settings.value(QStringLiteral("server/history")).toStringList());
+    dialog.setServer(lastHost_, lastPort_, lastUseTls_);
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    // Apply the chosen identity to the session before any connection opens,
+    // and remember it for next time.
+    SessionConfig next = cfg;
+    if (!dialog.nick().isEmpty()) {
+        next.nick = dialog.nick().toStdString();
+    }
+    if (!dialog.realName().isEmpty()) {
+        next.realName = dialog.realName().toStdString();
+    }
+    next.user = dialog.user().isEmpty() ? next.nick : dialog.user().toStdString();
+    next.alternativeNicks = dialog.alternative().isEmpty()
+                                ? std::vector<std::string>{}
+                                : std::vector<std::string>{dialog.alternative().toStdString()};
+    session_.setConfig(next);
+
+    settings.setValue(QStringLiteral("identity/nick"), dialog.nick());
+    settings.setValue(QStringLiteral("identity/alt"), dialog.alternative());
+    settings.setValue(QStringLiteral("identity/name"), dialog.realName());
+    settings.setValue(QStringLiteral("identity/user"), dialog.user());
+
+    // OK keeps the identity; Connect also opens the connection.
+    if (dialog.shouldConnect() && !dialog.host().isEmpty()) {
+        QStringList history = settings.value(QStringLiteral("server/history")).toStringList();
+        history.removeAll(dialog.host());
+        history.prepend(dialog.host());
+        while (history.size() > 8) {
+            history.removeLast();
+        }
+        settings.setValue(QStringLiteral("server/history"), history);
         connectToServer(dialog.host(), dialog.port(), dialog.useTls());
     }
 }

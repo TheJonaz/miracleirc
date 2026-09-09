@@ -64,6 +64,13 @@ public:
     [[nodiscard]] const Network& network() const noexcept { return network_; }
     [[nodiscard]] Network& network() noexcept { return network_; }
     [[nodiscard]] const SessionConfig& config() const noexcept { return config_; }
+
+    /// Replaces the identity (nick, alternatives, user, real name, password)
+    /// used at registration. Meant to be set from the Connect dialog before a
+    /// connection is opened; once registered, a nick change is a /nick, not
+    /// this. Takes effect on the next onConnected().
+    void setConfig(SessionConfig config) { config_ = std::move(config); }
+
     [[nodiscard]] bool registered() const noexcept { return registered_; }
 
     /// The IRCv3 capabilities the server agreed to, in the order it granted

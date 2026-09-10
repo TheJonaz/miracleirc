@@ -281,8 +281,13 @@ void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
     connect(file->addAction(tr("&Connect...")), &QAction::triggered, this,
             [this]() { showConnectDialog(); });
-    connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this,
-            [this]() { active_->session().quit(defaultQuitMessage()); });
+    connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this, [this]() {
+        // Drops the active network's link — a user-initiated quit, so its
+        // windows stay open. This is the toolbar Connect button's old job,
+        // now that that button only ever opens the dialog.
+        active_->session().quit(defaultQuitMessage());
+        active_->connection().disconnectFromServer();
+    });
     file->addSeparator();
     QAction* quit = file->addAction(tr("E&xit"));
     quit->setShortcut(QKeySequence::Quit);
@@ -334,11 +339,14 @@ void MainWindow::buildToolBar() {
     bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     bar->setIconSize(QSize(22, 22));
 
-    // Connect / Disconnect — one action wearing whichever face fits the
-    // moment. updateConnectAction sets its icon, text and tooltip.
+    // Connect always opens the Connect dialog — even while connected, because
+    // that is how a second (or third) network is opened. The dialog's "open in
+    // a new network" box is ticked for you when the current network is busy.
+    // Disconnecting is the File menu's job, not this button's.
     connectAction_ = bar->addAction(toolIcon(QStringLiteral("connect")),
                                     tr("Connect"));
-    connect(connectAction_, &QAction::triggered, this, &MainWindow::toggleConnection);
+    connect(connectAction_, &QAction::triggered, this,
+            [this]() { showConnectDialog(); });
     updateConnectAction();
 
     bar->addSeparator();
@@ -378,25 +386,14 @@ void MainWindow::updateConnectAction() {
     if (connectAction_ == nullptr) {
         return;
     }
-    const bool live = active_->connection().isConnected();
-    connectAction_->setIcon(toolIcon(live ? QStringLiteral("disconnect")
-                                          : QStringLiteral("connect")));
-    connectAction_->setText(live ? tr("Disconnect") : tr("Connect"));
-    connectAction_->setToolTip(live ? tr("Disconnect from the server")
-                                    : tr("Connect to a server"));
-}
-
-void MainWindow::toggleConnection() {
-    if (active_->connection().isConnected()) {
-        // A user-initiated quit, so the window stays open afterwards — this is
-        // not the app closing, only the link dropping.
-        active_->session().quit(defaultQuitMessage());
-        active_->connection().disconnectFromServer();
-    } else {
-        // The Connect dialog, prefilled with the last server so it is still
-        // one click to reconnect.
-        showConnectDialog();
-    }
+    // Always the Connect face; the button opens the dialog in every state. The
+    // tooltip is the only thing that shifts, to say that clicking now adds a
+    // network rather than replacing the one you are on.
+    connectAction_->setIcon(toolIcon(QStringLiteral("connect")));
+    connectAction_->setText(tr("Connect"));
+    connectAction_->setToolTip(active_->connection().isConnected()
+                                   ? tr("Connect to another network")
+                                   : tr("Connect to a server"));
 }
 
 void MainWindow::requestChannelList() {
@@ -944,8 +941,9 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
          &MainWindow::cmdCtcp},
         {"ping", "/ping <nick>", "time a CTCP round trip", &MainWindow::cmdPing},
 
-        {"server connect", "/server <host>[:port] [port] [-plain] [-insecure]",
-         "connect; -plain drops TLS, -insecure trusts the certificate unasked",
+        {"server connect", "/server [-m] <host>[:port] [port] [-plain] [-insecure]",
+         "connect; -m opens a new network, -plain drops TLS, -insecure trusts the "
+         "certificate unasked",
          &MainWindow::cmdServer},
         {"clear", "/clear", "empty this window's scrollback", &MainWindow::cmdClear},
         {"close", "/close", "close this window", &MainWindow::cmdClose},
@@ -1638,10 +1636,37 @@ void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
         return;
     }
 
-    QString host = words.first();
     int port = -1;
     bool useTls = true;
     bool allowInvalid = false;
+    bool newNetwork = false;  // -m: open in a new network rather than this one
+
+    // Flags are pulled out first, wherever they sit, so "-m host" and
+    // "host -m" mean the same thing. What is left over is the host and,
+    // optionally, a bare port.
+    const QString usage =
+        tr("Usage: /server [-m] <host>[:port] [port] [-plain] [-insecure]");
+    QStringList positionals;
+    for (const QString& word : words) {
+        if (word == QStringLiteral("-plain") || word == QStringLiteral("-notls")) {
+            useTls = false;
+        } else if (word == QStringLiteral("-insecure")) {
+            allowInvalid = true;
+        } else if (word == QStringLiteral("-m")) {
+            newNetwork = true;
+        } else if (word.startsWith(QLatin1Char('-'))) {
+            appendTo(target, LineKind::Error, QString(), usage);
+            return;
+        } else {
+            positionals.append(word);
+        }
+    }
+    if (positionals.isEmpty()) {
+        appendTo(target, LineKind::Error, QString(), usage);
+        return;
+    }
+
+    QString host = positionals.first();
 
     // "host:port", and "[::1]:port" for an address literal — the brackets are
     // what tells a trailing port apart from another group of an IPv6 address,
@@ -1676,20 +1701,15 @@ void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
         host = host.left(colon);
     }
 
-    for (const QString& word : words.mid(1)) {
+    // Any further positional is a bare port, as in "/server host 6667".
+    for (const QString& word : positionals.mid(1)) {
         bool ok = false;
         const int number = word.toInt(&ok);
-        if (ok) {
-            port = number;
-        } else if (word == QStringLiteral("-plain") || word == QStringLiteral("-notls")) {
-            useTls = false;
-        } else if (word == QStringLiteral("-insecure")) {
-            allowInvalid = true;
-        } else {
-            appendTo(target, LineKind::Error, QString(),
-                     tr("Usage: /server <host>[:port] [port] [-plain] [-insecure]"));
+        if (!ok) {
+            appendTo(target, LineKind::Error, QString(), usage);
             return;
         }
+        port = number;
     }
 
     if (port < 0) {
@@ -1700,11 +1720,16 @@ void MainWindow::runConnectCommand(const QString& target, const QString& rest) {
         return;
     }
     if (host.isEmpty()) {
-        appendTo(target, LineKind::Error, QString(),
-                 tr("Usage: /server <host>[:port] [port] [-plain] [-insecure]"));
+        appendTo(target, LineKind::Error, QString(), usage);
         return;
     }
 
+    // -m opens the connection in a new network of its own, carrying the current
+    // network's identity. addServer makes it the active one, so the connect
+    // below dials it rather than the network the command was typed on.
+    if (newNetwork) {
+        addServer(active_->session().config(), host);
+    }
     connectToServer(host, static_cast<std::uint16_t>(port), useTls, allowInvalid);
 }
 

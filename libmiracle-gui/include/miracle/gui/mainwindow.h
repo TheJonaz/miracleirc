@@ -85,11 +85,12 @@ private:
     void buildMenus();
     void buildToolBar();
 
-    /// The connect button wears two faces — Connect when there is no session,
-    /// Disconnect when there is — so one button is the whole of that state.
-    /// Called wherever connection state changes, next to updateStatusBar.
+    /// Keeps the toolbar Connect button's tooltip in step with whether the
+    /// active network is connected. The button always opens the Connect dialog
+    /// — a second network is opened the same way as the first — so only the
+    /// tooltip changes. Called wherever connection state changes, next to
+    /// updateStatusBar.
     void updateConnectAction();
-    void toggleConnection();
 
     /// The channel-list button, which is a /list with a toolbar face on it.
     void requestChannelList();

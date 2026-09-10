@@ -8,12 +8,14 @@
 #include <QSet>
 #include <QString>
 
+#include <memory>
 #include <vector>
 
 #include "miracle/gui/updatechecker.h"
 
 #include "miracle/eventbus.h"
 #include "miracle/gui/chatwindow.h"
+#include "miracle/gui/serverconnection.h"
 #include "miracle/gui/theme.h"
 #include "miracle/session.h"
 
@@ -48,8 +50,9 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    MainWindow(EventBus& bus, Session& session, net::Connection& connection,
-               QWidget* parent = nullptr);
+    /// `config` is the identity the first network opens with. The window owns
+    /// its networks now, rather than being handed one from outside.
+    explicit MainWindow(SessionConfig config, QWidget* parent = nullptr);
     ~MainWindow() override;
 
     void setTheme(Theme theme);
@@ -62,6 +65,11 @@ public:
 
     /// Opens a window for `channel` and joins it once registered.
     void autoJoin(const QString& channel);
+
+    /// Dials every network that was open at the last clean shutdown, each in
+    /// its own window, rejoining the channels it was on. Called once at
+    /// startup; does nothing when there is nothing saved.
+    void restoreOpenNetworks();
 
     /// `allowInvalidCertificates` is passed on to the connection for this
     /// attempt. It is decided per connect rather than remembered as a global
@@ -96,11 +104,37 @@ private:
     void buildTree();
     void buildStatusBar();
 
-    void onEvent(const Event& event);
+    /// Wires a network's bus, socket diagnostics and certificate prompt to the
+    /// window. Called once per network, and the closure it installs on the bus
+    /// remembers which network the events it delivers belong to.
+    void registerServer(ServerConnection* server);
 
+    /// Opens a second (or third...) network: builds a ServerConnection with
+    /// `config`, registers it, gives it a status window, makes it active, and
+    /// returns it. `displayName` labels its tree node until the server reports
+    /// its real network name. It does not connect — the caller does that.
+    ServerConnection* addServer(SessionConfig config, const QString& displayName);
+
+    /// Writes out the networks currently connected — where each dialled and
+    /// which channels it is on — so restoreOpenNetworks can dial them again.
+    /// Called as the client closes.
+    void saveOpenNetworks();
+
+    /// `server` is the network the event arrived on — the one whose session it
+    /// concerns, which is not always the active one.
+    void onEvent(ServerConnection* server, const Event& event);
+
+    // Window operations come in pairs: a version that names the network
+    // explicitly — used by onEvent, where the event's network is not always
+    // the active one — and a target-only version that acts on the active
+    // network, which is what the command handlers and the tree want.
+    [[nodiscard]] ChatWindow* statusWindow(ServerConnection* server);
     [[nodiscard]] ChatWindow* statusWindow();
+    [[nodiscard]] ChatWindow* findWindow(ServerConnection* server, const QString& target) const;
     [[nodiscard]] ChatWindow* findWindow(const QString& target) const;
+    ChatWindow* openWindow(ServerConnection* server, const QString& target, WindowKind kind);
     ChatWindow* openWindow(const QString& target, WindowKind kind);
+    void closeWindow(ServerConnection* server, const QString& target);
     void closeWindow(const QString& target);
     void activateWindow(ChatWindow* window);
     [[nodiscard]] ChatWindow* activeWindow() const;
@@ -219,29 +253,43 @@ private:
     bool confirmCertificate(const QString& host, const QList<QSslError>& errors,
                             const QSslCertificate& certificate);
 
-    /// Appends to `target`'s window, or to the status window when there is no
-    /// window for it. Nothing is ever silently dropped.
+    /// Appends to `target`'s window on `server`, or to that network's status
+    /// window when there is none. Nothing is ever silently dropped. The
+    /// target-only overload acts on the active network.
+    void appendTo(ServerConnection* server, const QString& target, LineKind kind,
+                  const QString& source, const QString& text,
+                  const QString& prefixes = QString());
     void appendTo(const QString& target, LineKind kind, const QString& source,
-              const QString& text, const QString& prefixes = QString());
-    void appendToAll(const std::vector<std::string>& targets, LineKind kind,
-                        const QString& source, const QString& text);
+                  const QString& text, const QString& prefixes = QString());
+    void appendToAll(ServerConnection* server, const std::vector<std::string>& targets,
+                     LineKind kind, const QString& source, const QString& text);
 
+    void refreshUsers(ServerConnection* server, const QString& channel);
     void refreshUsers(const QString& channel);
     void refreshTree();
     void updateStatusBar();
 
     /// Folded so that window lookup agrees with the network about which names
-    /// are the same name.
+    /// are the same name. `key` uses the active network's case mapping.
     [[nodiscard]] QString key(const QString& target) const;
 
-    EventBus& bus_;
-    Session& session_;
-    net::Connection& connection_;
-    EventBus::Token token_ = 0;
+    /// The map key a window is filed under: the network it belongs to, then
+    /// its folded target. Scoping by network is what lets the same channel
+    /// name be open on two networks at once. An empty target is that network's
+    /// status window.
+    [[nodiscard]] QString windowKey(ServerConnection* server, const QString& target) const;
+
+    // The open networks. Declared before active_, which points into this
+    // vector, because member initialisation follows declaration order.
+    std::vector<std::unique_ptr<ServerConnection>> servers_;
+
+    // The active network — the one input acts on, the toolbar reflects, and
+    // the target-only window operations resolve against. It always points at
+    // one of servers_; a window's activation moves it (see activateWindow).
+    ServerConnection* active_ = nullptr;
 
     QMdiArea* mdi_ = nullptr;
     QTreeWidget* tree_ = nullptr;
-    QTreeWidgetItem* networkItem_ = nullptr;
     QLabel* statusNick_ = nullptr;
     QLabel* statusServer_ = nullptr;
     QLabel* statusLag_ = nullptr;
@@ -259,7 +307,6 @@ private:
     QString themeName_ = QStringLiteral("dark");
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;
-    QStringList pendingJoins_;
     bool quitting_ = false;
 
     // What the Connect dialog opens with next time — the last thing that was

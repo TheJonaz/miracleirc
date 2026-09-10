@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <QString>
+#include <QStringList>
+
+#include <cstdint>
+
+#include "miracle/eventbus.h"
+#include "miracle/net/connection.h"
+#include "miracle/session.h"
+
+namespace miracle::gui {
+
+/// One network: its own event bus, the session that speaks the protocol on it,
+/// and the connection that owns its socket — the single-connection trio the
+/// client was built around, now bundled so the window can hold more than one.
+///
+/// Each network gets its own bus rather than a shared one carrying a network
+/// tag on every event: the network an event belongs to is simply the bundle
+/// whose bus delivered it, which the window learns by observing each bus with
+/// a closure that remembers which bundle it is watching.
+///
+/// Non-copyable and non-movable: the session and connection hold references
+/// into the members beside them, so a ServerConnection must stay put. Hold it
+/// through a unique_ptr.
+class ServerConnection {
+public:
+    explicit ServerConnection(SessionConfig config)
+        : session_(bus_, std::move(config)), connection_(bus_, session_) {}
+
+    ServerConnection(const ServerConnection&) = delete;
+    ServerConnection& operator=(const ServerConnection&) = delete;
+
+    [[nodiscard]] EventBus& bus() noexcept { return bus_; }
+    [[nodiscard]] Session& session() noexcept { return session_; }
+    [[nodiscard]] net::Connection& connection() noexcept { return connection_; }
+
+    /// What the window shows for this network in its tree and title — the
+    /// network's announced name once known, otherwise the host it dialled.
+    /// The token is the window's bus subscription, kept here so it can be
+    /// cancelled when the network goes away.
+    QString displayName;
+    EventBus::Token token = 0;
+
+    /// Where this network last dialled, so the set of open networks can be
+    /// written out on close and dialled again on the next launch.
+    QString host;
+    std::uint16_t port = 6697;
+    bool tls = true;
+
+    /// Channels to join once this network finishes registering. Per-network,
+    /// because several networks can be registering at once on startup — a
+    /// single shared list would let the first to register swallow them all.
+    QStringList pendingJoins;
+
+private:
+    EventBus bus_;
+    Session session_;
+    net::Connection connection_;
+};
+
+}  // namespace miracle::gui

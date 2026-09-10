@@ -140,7 +140,10 @@ Theme Theme::mirc() {
     theme.selection  = QColor(0xD1, 0xD1, 0xD1);  // sampled off the selected tree row
     theme.selectionText = QColor(0x2E, 0x2E, 0x2E);
     theme.ownNick    = QColor(0x00, 0x00, 0x00);  // Own
-    theme.otherNick  = QColor(0x00, 0x93, 0x00);  // Nickname
+    // Black, as mIRC draws the nick in a message: the classic scheme does not
+    // colour who is speaking. (The member list still colours by rank — that
+    // is a deliberate departure, in nickOp/nickVoice/nickOper below.)
+    theme.otherNick  = QColor(0x00, 0x00, 0x00);
     theme.nickOp     = QColor(0x00, 0x93, 0x00);  // op: green
     theme.nickVoice  = QColor(0x00, 0x00, 0x7F);  // voice: navy
     theme.nickOper   = QColor(0x9C, 0x00, 0x9C);  // owner/admin: purple
@@ -167,6 +170,37 @@ Theme Theme::mirc() {
     theme.error      = QColor(0xFF, 0x00, 0x00);
 
     theme.font = mircFont();  // Fixedsys 9, mIRC's own default
+    return theme;
+}
+
+Theme Theme::neon() {
+    // Neon blue and bright white. The ground is a deep midnight navy — dark
+    // enough that saturated accents read as glowing rather than merely
+    // coloured — and what you read is crisp cool white. The glow is rationed:
+    // electric cyan for links and your own voice, blue for other people, and
+    // a single violet for the things that should jump (actions, operators),
+    // with warm amber and hot pink kept for notices and errors so the eye can
+    // still tell an alarm from the wash of blue.
+    Theme theme;
+    theme.background = QColor(0x0A, 0x0F, 0x1E);  // deep midnight navy
+    theme.foreground = QColor(0xF1, 0xF7, 0xFF);  // bright cool white
+    theme.dim        = QColor(0x5C, 0x6E, 0x93);  // steel blue: timestamps
+    theme.selection  = QColor(0x12, 0x3A, 0x63);  // deep neon-blue block
+    theme.selectionText = QColor(0xEA, 0xF6, 0xFF);
+    theme.link       = QColor(0x29, 0xE6, 0xFF);  // neon cyan
+    theme.ownNick    = QColor(0x3A, 0xE0, 0xFF);  // neon cyan: you
+    theme.otherNick  = QColor(0x63, 0xA9, 0xFF);  // electric blue: others
+    theme.nickOp     = QColor(0x2E, 0xE8, 0xC4);  // neon teal: op
+    theme.nickVoice  = QColor(0x7F, 0xB2, 0xFF);  // soft neon blue: voice
+    theme.nickOper   = QColor(0xB3, 0x6B, 0xFF);  // neon violet: owner/admin
+    theme.join       = QColor(0x2F, 0xE8, 0xA6);  // neon mint
+    theme.part       = QColor(0xE7, 0x73, 0x89);  // soft neon rose
+    theme.notice     = QColor(0xFF, 0xC2, 0x4B);  // neon amber
+    theme.error      = QColor(0xFF, 0x3D, 0x63);  // hot neon pink-red
+    theme.server     = QColor(0x8F, 0xB6, 0xE8);  // cool steel blue: numerics
+    theme.action     = QColor(0xB3, 0x6B, 0xFF);  // neon violet: /me
+    theme.mode       = QColor(0x79, 0xE2, 0xFF);  // bright cyan: mode changes
+    theme.font = defaultChatFont();
     return theme;
 }
 

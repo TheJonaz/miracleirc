@@ -53,6 +53,11 @@ public:
     /// The remembered hosts to offer in the drop-down.
     void setServerHistory(const QStringList& hosts);
 
+    /// Whether to open this connection as a new network in its own window
+    /// rather than on the current one — mIRC's "new server window".
+    [[nodiscard]] bool newNetwork() const;
+    void setNewNetworkDefault(bool on);
+
     /// True when the user pressed Connect (not merely OK): the caller should
     /// open the connection, not just save the identity.
     [[nodiscard]] bool shouldConnect() const { return connect_; }
@@ -72,6 +77,7 @@ private:
     QComboBox* server_ = nullptr;
     QSpinBox* port_ = nullptr;
     QCheckBox* ssl_ = nullptr;
+    QCheckBox* newNetwork_ = nullptr;
     bool connect_ = false;
 };
 

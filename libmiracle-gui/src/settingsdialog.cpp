@@ -105,7 +105,8 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
     auto* group = new QGroupBox(tr("Theme"), page);
     auto* blurb = new QLabel(
         tr("The colours of the chat and the member list. mIRC is black on white with "
-           "the classic sixteen; Dark and Light are this client's own."),
+           "the classic sixteen; Neon is bright white on midnight blue with electric "
+           "accents; Dark and Light are this client's own."),
         group);
     blurb->setWordWrap(true);
 
@@ -119,6 +120,7 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
         {QStringLiteral("dark"), tr("Dark")},
         {QStringLiteral("light"), tr("Light")},
         {QStringLiteral("mirc"), tr("mIRC")},
+        {QStringLiteral("neon"), tr("Neon")},
     };
 
     auto* groupLayout = new QVBoxLayout(group);

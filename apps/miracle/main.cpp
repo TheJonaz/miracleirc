@@ -4,6 +4,8 @@
 #include <QCommandLineParser>
 #include <QIcon>
 
+#include <utility>
+
 #include "miracle/eventbus.h"
 #include "miracle/gui/mainwindow.h"
 #include "miracle/net/connection.h"
@@ -46,6 +48,8 @@ int main(int argc, char** argv) {
                                          QStringLiteral("Start with the light theme."));
     const QCommandLineOption mircOption(QStringLiteral("mirc"),
                                         QStringLiteral("Start with the mIRC theme."));
+    const QCommandLineOption neonOption(QStringLiteral("neon"),
+                                        QStringLiteral("Start with the neon theme."));
 
     parser.addOption(portOption);
     parser.addOption(nickOption);
@@ -54,6 +58,7 @@ int main(int argc, char** argv) {
     parser.addOption(insecureOption);
     parser.addOption(lightOption);
     parser.addOption(mircOption);
+    parser.addOption(neonOption);
     parser.process(app);
 
     miracle::SessionConfig config;
@@ -62,13 +67,10 @@ int main(int argc, char** argv) {
     config.realName = "MiracleIRC";
     config.alternativeNicks = {config.nick + "_", config.nick + "__"};
 
-    // The order here is the architecture: one bus, a session that knows the
-    // protocol and nothing else, a connection that owns the socket, and a
-    // window that is an ordinary subscriber like any other.
-    miracle::EventBus bus;
-    miracle::Session session(bus, config);
-    miracle::net::Connection connection(bus, session);
-    miracle::gui::MainWindow window(bus, session, connection);
+    // The window owns its networks — each a bus, a session that knows the
+    // protocol and nothing else, and a connection that owns the socket — so it
+    // can hold more than one. It opens with this identity on the first.
+    miracle::gui::MainWindow window(std::move(config));
 
     // applyThemeNamed, not setTheme, so the flag also updates the remembered
     // choice — the Settings dialog then shows the theme that is actually on
@@ -78,6 +80,9 @@ int main(int argc, char** argv) {
     }
     if (parser.isSet(mircOption)) {
         window.applyThemeNamed(QStringLiteral("mirc"));
+    }
+    if (parser.isSet(neonOption)) {
+        window.applyThemeNamed(QStringLiteral("neon"));
     }
     if (!parser.value(channelOption).isEmpty()) {
         window.autoJoin(parser.value(channelOption));
@@ -93,6 +98,11 @@ int main(int argc, char** argv) {
             parser.isSet(portOption) ? parser.value(portOption).toUShort()
                                      : (useTls ? 6697 : 6667));
         window.connectToServer(positional.first(), port, useTls, parser.isSet(insecureOption));
+    } else {
+        // No server named on the command line: dial whatever was open last
+        // time. An explicit host on the command line takes precedence and
+        // suppresses this, so `miracle irc.example.net` does just that.
+        window.restoreOpenNetworks();
     }
 
     return QApplication::exec();

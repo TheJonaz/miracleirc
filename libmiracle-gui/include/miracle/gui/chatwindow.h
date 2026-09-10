@@ -15,6 +15,8 @@ class QSplitter;
 
 namespace miracle::gui {
 
+class ServerConnection;
+
 /// What a window is showing, which decides what it contains and how input is
 /// routed.
 enum class WindowKind {
@@ -33,6 +35,12 @@ public:
 
     [[nodiscard]] WindowKind kind() const noexcept { return kind_; }
     [[nodiscard]] const QString& target() const noexcept { return target_; }
+
+    /// The network this window belongs to, so a click, a close, or input can
+    /// be routed back to the right connection. The window carries the handle
+    /// but never looks inside it.
+    void setServer(ServerConnection* server) noexcept { server_ = server; }
+    [[nodiscard]] ServerConnection* server() const noexcept { return server_; }
 
     [[nodiscard]] ChatView* chatView() const noexcept { return chatView_; }
     [[nodiscard]] NickListView* nickList() const noexcept { return nickList_; }
@@ -60,6 +68,7 @@ signals:
 private:
     WindowKind kind_;
     QString target_;
+    ServerConnection* server_ = nullptr;
 
     QLabel* topicLabel_ = nullptr;
     ChatView* chatView_ = nullptr;

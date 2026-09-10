@@ -74,6 +74,11 @@ struct Theme {
     /// mIRC's own classic look: black on white, with the event colours taken
     /// from the standard sixteen rather than chosen freely.
     [[nodiscard]] static Theme mirc();
+
+    /// Neon: bright white on deep midnight blue, with electric cyan and violet
+    /// accents. The body text stays crisp and readable; the glow is spent on
+    /// nicks, links and events, not on what you actually read.
+    [[nodiscard]] static Theme neon();
 };
 
 }  // namespace miracle::gui

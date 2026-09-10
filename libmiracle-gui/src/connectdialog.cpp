@@ -41,6 +41,11 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     ssl_ = new QCheckBox(tr("SSL/TLS"), this);
     ssl_->setChecked(true);
 
+    // Off by default: the common case is connecting the window you are in.
+    // MainWindow ticks it when the current network is already busy, so a
+    // second Connect naturally lands in its own window.
+    newNetwork_ = new QCheckBox(tr("Open in a new network"), this);
+
     // Port box and SSL switch share a row.
     auto* portRow = new QHBoxLayout;
     portRow->setContentsMargins(0, 0, 0, 0);
@@ -79,6 +84,7 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
 
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(form);
+    layout->addWidget(newNetwork_);
     layout->addSpacing(4);
     layout->addWidget(connectBtn);
     layout->addSpacing(8);
@@ -193,6 +199,14 @@ void ConnectDialog::setServerHistory(const QStringList& hosts) {
     server_->clear();
     server_->addItems(hosts);
     server_->setCurrentText(current);
+}
+
+bool ConnectDialog::newNetwork() const {
+    return newNetwork_->isChecked();
+}
+
+void ConnectDialog::setNewNetworkDefault(bool on) {
+    newNetwork_->setChecked(on);
 }
 
 }  // namespace miracle::gui

@@ -2,6 +2,9 @@
 
 #include "miracle/gui/mainwindow.h"
 
+#include <algorithm>
+#include <cstring>
+
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -107,14 +110,19 @@ QUrl updateManifestUrl() {
         "https://cdn.thern.io/deb/dists/stable/main/binary-amd64/Packages"));
 }
 
+/// The initial network list: one, opened with the given identity.
+std::vector<std::unique_ptr<ServerConnection>> makeInitialServers(SessionConfig config) {
+    std::vector<std::unique_ptr<ServerConnection>> servers;
+    servers.push_back(std::make_unique<ServerConnection>(std::move(config)));
+    return servers;
+}
+
 }  // namespace
 
-MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connection,
-                       QWidget* parent)
+MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     : QMainWindow(parent),
-      bus_(bus),
-      session_(session),
-      connection_(connection),
+      servers_(makeInitialServers(std::move(config))),
+      active_(servers_.front().get()),
       theme_(Theme::dark()) {
     setWindowTitle(tr("MiracleIRC"));
     resize(1100, 720);
@@ -126,12 +134,19 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
 
     // Whenever a window becomes the active one — by clicking it, the tree, or
     // a keyboard switch — the edit box takes focus, so a switch always leaves
-    // the caret where the user is about to type.
-    connect(mdi_, &QMdiArea::subWindowActivated, this, [](QMdiSubWindow* sub) {
+    // the caret where the user is about to type. And the window's network
+    // becomes the active one, so input, the toolbar and the status bar follow
+    // whichever window is in front, however it got there.
+    connect(mdi_, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* sub) {
         if (sub == nullptr) {
             return;
         }
         if (auto* window = qobject_cast<ChatWindow*>(sub->widget())) {
+            if (window->server() != nullptr) {
+                active_ = window->server();
+                updateConnectAction();
+                updateStatusBar();
+            }
             window->focusInput();
         }
     });
@@ -152,17 +167,7 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
     // An ordinary subscriber, at the default priority: ahead of the transport
     // so that the interface never sees something the transport has already
     // acted on, and behind where scripts will sit.
-    token_ = bus_.observe([this](const Event& event) { onEvent(event); });
-
-    connect(&connection_, &net::Connection::diagnostic, this, [this](const QString& text) {
-        appendTo(kStatusKey, LineKind::Error, QString(), text);
-    });
-
-    connection_.setCertificateConfirmation(
-        [this](const QString& host, const QList<QSslError>& errors,
-               const QSslCertificate& certificate) {
-            return confirmCertificate(host, errors, certificate);
-        });
+    registerServer(servers_.front().get());
 
     // Created eagerly: there must always be somewhere for unrouted output to
     // land, including the very first connection diagnostic.
@@ -211,7 +216,41 @@ MainWindow::MainWindow(EventBus& bus, Session& session, net::Connection& connect
 }
 
 MainWindow::~MainWindow() {
-    bus_.unsubscribe(token_);
+    for (const auto& server : servers_) {
+        server->bus().unsubscribe(server->token);
+    }
+}
+
+void MainWindow::registerServer(ServerConnection* server) {
+    // The closure remembers which network it watches, so onEvent knows the
+    // network an event belongs to without the event having to carry it.
+    server->token = server->bus().observe(
+        [this, server](const Event& event) { onEvent(server, event); });
+
+    connect(&server->connection(), &net::Connection::diagnostic, this,
+            [this, server](const QString& text) {
+                appendTo(server, kStatusKey, LineKind::Error, QString(), text);
+            });
+
+    server->connection().setCertificateConfirmation(
+        [this](const QString& host, const QList<QSslError>& errors,
+               const QSslCertificate& certificate) {
+            return confirmCertificate(host, errors, certificate);
+        });
+}
+
+ServerConnection* MainWindow::addServer(SessionConfig config, const QString& displayName) {
+    auto owned = std::make_unique<ServerConnection>(std::move(config));
+    ServerConnection* server = owned.get();
+    server->displayName = displayName;
+    servers_.push_back(std::move(owned));
+
+    registerServer(server);
+    // A status window straight away, so its connection diagnostics and
+    // numerics have somewhere to land, and make it the one in front.
+    active_ = server;
+    activateWindow(statusWindow(server));
+    return server;
 }
 
 // --- construction ---------------------------------------------------------
@@ -222,13 +261,17 @@ void MainWindow::buildTree() {
     tree_->setIndentation(12);
     tree_->setRootIsDecorated(true);
 
+    // The row carries the window's own map key — network-scoped — so a click
+    // finds the right window even when another network is the active one.
     connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item, int) {
-        if (ChatWindow* window = findWindow(item->data(0, Qt::UserRole).toString())) {
+        if (ChatWindow* window =
+                windows_.value(item->data(0, Qt::UserRole).toString(), nullptr)) {
             activateWindow(window);
         }
     });
     connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
-        if (ChatWindow* window = findWindow(item->data(0, Qt::UserRole).toString())) {
+        if (ChatWindow* window =
+                windows_.value(item->data(0, Qt::UserRole).toString(), nullptr)) {
             activateWindow(window);
         }
     });
@@ -239,7 +282,7 @@ void MainWindow::buildMenus() {
     connect(file->addAction(tr("&Connect...")), &QAction::triggered, this,
             [this]() { showConnectDialog(); });
     connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this,
-            [this]() { session_.quit(defaultQuitMessage()); });
+            [this]() { active_->session().quit(defaultQuitMessage()); });
     file->addSeparator();
     QAction* quit = file->addAction(tr("E&xit"));
     quit->setShortcut(QKeySequence::Quit);
@@ -335,7 +378,7 @@ void MainWindow::updateConnectAction() {
     if (connectAction_ == nullptr) {
         return;
     }
-    const bool live = connection_.isConnected();
+    const bool live = active_->connection().isConnected();
     connectAction_->setIcon(toolIcon(live ? QStringLiteral("disconnect")
                                           : QStringLiteral("connect")));
     connectAction_->setText(live ? tr("Disconnect") : tr("Connect"));
@@ -344,11 +387,11 @@ void MainWindow::updateConnectAction() {
 }
 
 void MainWindow::toggleConnection() {
-    if (connection_.isConnected()) {
+    if (active_->connection().isConnected()) {
         // A user-initiated quit, so the window stays open afterwards — this is
         // not the app closing, only the link dropping.
-        session_.quit(defaultQuitMessage());
-        connection_.disconnectFromServer();
+        active_->session().quit(defaultQuitMessage());
+        active_->connection().disconnectFromServer();
     } else {
         // The Connect dialog, prefilled with the last server so it is still
         // one click to reconnect.
@@ -357,7 +400,7 @@ void MainWindow::toggleConnection() {
 }
 
 void MainWindow::requestChannelList() {
-    if (!session_.registered()) {
+    if (!active_->session().registered()) {
         appendTo(kStatusKey, LineKind::Error, QString(),
                  tr("Not connected — /list needs a server."));
         return;
@@ -365,7 +408,7 @@ void MainWindow::requestChannelList() {
     if (channelList_ == nullptr) {
         channelList_ = new ChannelListDialog(this);
         connect(channelList_, &ChannelListDialog::joinRequested, this,
-                [this](const QString& channel) { session_.join(channel.toStdString()); });
+                [this](const QString& channel) { active_->session().join(channel.toStdString()); });
     }
     // While this window is open, the LIST reply fills it instead of the status
     // window (see showListNumeric).
@@ -373,7 +416,7 @@ void MainWindow::requestChannelList() {
     channelList_->show();
     channelList_->raise();
     channelList_->activateWindow();
-    session_.sendCommand("LIST", {});
+    active_->session().sendCommand("LIST", {});
 }
 
 void MainWindow::buildStatusBar() {
@@ -414,6 +457,9 @@ Theme MainWindow::themeByName(const QString& name) {
     if (name == QStringLiteral("mirc")) {
         return Theme::mirc();
     }
+    if (name == QStringLiteral("neon")) {
+        return Theme::neon();
+    }
     return Theme::dark();
 }
 
@@ -442,45 +488,62 @@ void MainWindow::setTheme(Theme theme) {
 // --- windows --------------------------------------------------------------
 
 QString MainWindow::key(const QString& target) const {
-    return qs(fold(target.toStdString(), session_.network().caseMapping()));
+    return qs(fold(target.toStdString(), active_->session().network().caseMapping()));
 }
 
-ChatWindow* MainWindow::statusWindow() {
-    if (ChatWindow* existing = windows_.value(kStatusKey, nullptr)) {
+QString MainWindow::windowKey(ServerConnection* server, const QString& target) const {
+    // Scoped to the network, so #foo on one network and #foo on another are
+    // two windows. The network's tag comes first; an empty target is that
+    // network's own status window.
+    const QString tag = QString::number(reinterpret_cast<quintptr>(server), 16);
+    if (target.isEmpty()) {
+        return tag;
+    }
+    return tag + QLatin1Char('\x1f') +
+           qs(fold(target.toStdString(), server->session().network().caseMapping()));
+}
+
+ChatWindow* MainWindow::statusWindow(ServerConnection* server) {
+    if (ChatWindow* existing = windows_.value(windowKey(server, QString()), nullptr)) {
         return existing;
     }
-    return openWindow(kStatusKey, WindowKind::Status);
+    return openWindow(server, QString(), WindowKind::Status);
 }
+ChatWindow* MainWindow::statusWindow() { return statusWindow(active_); }
 
+ChatWindow* MainWindow::findWindow(ServerConnection* server, const QString& target) const {
+    return windows_.value(windowKey(server, target), nullptr);
+}
 ChatWindow* MainWindow::findWindow(const QString& target) const {
-    return windows_.value(target.isEmpty() ? kStatusKey : key(target), nullptr);
+    return findWindow(active_, target);
 }
 
-ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
-    const QString mapKey = target.isEmpty() ? kStatusKey : key(target);
+ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& target,
+                                   WindowKind kind) {
+    const QString mapKey = windowKey(server, target);
     if (ChatWindow* existing = windows_.value(mapKey, nullptr)) {
         return existing;
     }
 
     auto* window = new ChatWindow(kind, target, this);
+    window->setServer(server);
     window->setTheme(theme_);
-    window->chatView()->setChannelTypes(qs(std::string(session_.network().isupport().chanTypes())));
+    window->chatView()->setChannelTypes(
+        qs(std::string(server->session().network().isupport().chanTypes())));
 
     connect(window, &ChatWindow::inputSubmitted, this, &MainWindow::handleInput);
     connect(window, &ChatWindow::activityChanged, this, &MainWindow::refreshTree);
     connect(window, &ChatWindow::linkActivated, this,
             [](const QString& url) { QDesktopServices::openUrl(QUrl(url)); });
-    connect(window, &ChatWindow::queryRequested, this, [this](const QString& nick) {
-        activateWindow(openWindow(nick, WindowKind::Query));
+    connect(window, &ChatWindow::queryRequested, this, [this, server](const QString& nick) {
+        activateWindow(openWindow(server, nick, WindowKind::Query));
     });
     connect(window, &ChatWindow::whoisRequested, this, [this, window](const QString& nick) {
         runWhois(window->target(), nick);
     });
 
     QMdiSubWindow* sub = mdi_->addSubWindow(window);
-    sub->setWindowTitle(kind == WindowKind::Status
-                            ? tr("Status")
-                            : target);
+    sub->setWindowTitle(kind == WindowKind::Status ? tr("Status") : target);
     sub->setAttribute(Qt::WA_DeleteOnClose, false);
     sub->resize(760, 480);
     // Maximised, as mIRC does. With a window tree to switch between them,
@@ -494,12 +557,15 @@ ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
     refreshTree();
     return window;
 }
+ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
+    return openWindow(active_, target, kind);
+}
 
-void MainWindow::closeWindow(const QString& target) {
-    const QString mapKey = target.isEmpty() ? kStatusKey : key(target);
-    if (mapKey == kStatusKey) {
+void MainWindow::closeWindow(ServerConnection* server, const QString& target) {
+    if (target.isEmpty()) {
         return;  // The status window is where unrouted output goes; never close it.
     }
+    const QString mapKey = windowKey(server, target);
     if (QMdiSubWindow* sub = subWindows_.take(mapKey)) {
         mdi_->removeSubWindow(sub);
         sub->deleteLater();
@@ -509,12 +575,18 @@ void MainWindow::closeWindow(const QString& target) {
     }
     refreshTree();
 }
+void MainWindow::closeWindow(const QString& target) { closeWindow(active_, target); }
 
 void MainWindow::activateWindow(ChatWindow* window) {
     if (window == nullptr) {
         return;
     }
-    const QString mapKey = window->target().isEmpty() ? kStatusKey : key(window->target());
+    // A window's activation makes its network the active one — the network
+    // input acts on and the toolbar reflects.
+    if (window->server() != nullptr) {
+        active_ = window->server();
+    }
+    const QString mapKey = windowKey(window->server(), window->target());
     if (QMdiSubWindow* sub = subWindows_.value(mapKey, nullptr)) {
         // Restore only from minimised. An unconditional showNormal() here
         // would un-maximise every window the moment it was activated, which
@@ -526,6 +598,8 @@ void MainWindow::activateWindow(ChatWindow* window) {
     }
     window->setUnread(false);
     window->focusInput();
+    updateConnectAction();
+    updateStatusBar();
     refreshTree();
 }
 
@@ -536,14 +610,14 @@ ChatWindow* MainWindow::activeWindow() const {
 
 // --- output ---------------------------------------------------------------
 
-void MainWindow::appendTo(const QString& target, LineKind kind, const QString& source,
-                      const QString& text, const QString& prefixes) {
-    ChatWindow* window = findWindow(target);
+void MainWindow::appendTo(ServerConnection* server, const QString& target, LineKind kind,
+                          const QString& source, const QString& text, const QString& prefixes) {
+    ChatWindow* window = findWindow(server, target);
     if (window == nullptr) {
-        // Anything with nowhere to go lands in the status window rather than
-        // disappearing. A client that drops output is a client you cannot
-        // debug from the inside.
-        window = statusWindow();
+        // Anything with nowhere to go lands in the network's status window
+        // rather than disappearing. A client that drops output is a client you
+        // cannot debug from the inside.
+        window = statusWindow(server);
     }
 
     ChatLine line;
@@ -557,82 +631,85 @@ void MainWindow::appendTo(const QString& target, LineKind kind, const QString& s
     if (window != activeWindow()) {
         const bool mention =
             kind == LineKind::Message &&
-            text.contains(qs(session_.network().myNick()), Qt::CaseInsensitive);
+            text.contains(qs(server->session().network().myNick()), Qt::CaseInsensitive);
         window->setUnread(true, mention);
     }
 }
+void MainWindow::appendTo(const QString& target, LineKind kind, const QString& source,
+                          const QString& text, const QString& prefixes) {
+    appendTo(active_, target, kind, source, text, prefixes);
+}
 
-void MainWindow::appendToAll(const std::vector<std::string>& targets, LineKind kind,
-                                const QString& source, const QString& text) {
-    if (targets.empty()) {
-        return;
-    }
+void MainWindow::appendToAll(ServerConnection* server, const std::vector<std::string>& targets,
+                             LineKind kind, const QString& source, const QString& text) {
     for (const std::string& target : targets) {
-        appendTo(qs(target), kind, source, text);
+        appendTo(server, qs(target), kind, source, text);
     }
 }
 
-void MainWindow::refreshUsers(const QString& channel) {
-    ChatWindow* window = findWindow(channel);
+void MainWindow::refreshUsers(ServerConnection* server, const QString& channel) {
+    ChatWindow* window = findWindow(server, channel);
     if (window == nullptr) {
         return;
     }
-    const Channel* model = session_.network().channel(channel.toStdString());
+    const Channel* model = server->session().network().channel(channel.toStdString());
     if (model != nullptr) {
-        window->setUsers(model->users(), session_.network().isupport().prefixes());
+        window->setUsers(model->users(), server->session().network().isupport().prefixes());
     }
 }
+void MainWindow::refreshUsers(const QString& channel) { refreshUsers(active_, channel); }
 
 // --- events ---------------------------------------------------------------
 
-void MainWindow::onEvent(const Event& event) {
+void MainWindow::onEvent(ServerConnection* server, const Event& event) {
     using namespace miracle::ev;
 
     // Visited rather than tested with a chain of get_if, so that every branch
     // shares one binding and the compiler checks the alternatives are all
     // accounted for.
     std::visit(
-        [this](const auto& e) {
+        [this, server](const auto& e) {
             using T = std::decay_t<decltype(e)>;
 
             if constexpr (std::is_same_v<T, Connecting>) {
-                appendTo(kStatusKey, LineKind::Server, QString(),
+                appendTo(server, kStatusKey, LineKind::Server, QString(),
                      tr("Connecting to %1:%2%3")
                          .arg(qs(e.host))
                          .arg(e.port)
                          .arg(e.tls ? tr(" (TLS)") : QString()));
 
             } else if constexpr (std::is_same_v<T, Connected>) {
-                appendTo(kStatusKey, LineKind::Server, QString(), tr("Connected."));
+                appendTo(server, kStatusKey, LineKind::Server, QString(), tr("Connected."));
 
             } else if constexpr (std::is_same_v<T, Registered>) {
-                appendTo(kStatusKey, LineKind::Server, QString(),
+                appendTo(server, kStatusKey, LineKind::Server, QString(),
                      tr("Registered as %1.").arg(qs(e.nick)));
-                for (const QString& channel : pendingJoins_) {
-                    session_.join(channel.toStdString());
+                for (const QString& channel : server->pendingJoins) {
+                    server->session().join(channel.toStdString());
                 }
-                pendingJoins_.clear();
+                server->pendingJoins.clear();
                 updateStatusBar();
+                refreshTree();
 
             } else if constexpr (std::is_same_v<T, Disconnected>) {
-                appendTo(kStatusKey, LineKind::Error, QString(),
+                appendTo(server, kStatusKey, LineKind::Error, QString(),
                      tr("Disconnected: %1").arg(qs(e.reason)));
                 updateStatusBar();
                 refreshTree();
 
             } else if constexpr (std::is_same_v<T, ChannelMessage>) {
                 QString prefixes;
-                if (const Channel* channel = session_.network().channel(e.channel)) {
+                if (const Channel* channel = server->session().network().channel(e.channel)) {
                     if (const User* user =
-                            channel->findUser(e.from.nick, session_.network().caseMapping())) {
+                            channel->findUser(e.from.nick, server->session().network().caseMapping())) {
                         const char highest =
-                            session_.network().isupport().prefixes().highest(user->prefixes);
+                            server->session().network().isupport().prefixes().highest(user->prefixes);
                         if (highest != '\0') {
                             prefixes = QChar::fromLatin1(highest);
                         }
                     }
                 }
-                appendTo(qs(e.channel), e.action ? LineKind::Action : LineKind::Message,
+                appendTo(server, qs(e.channel), e.action ? LineKind::Action : LineKind::Message,
                      qs(e.from.nick), qs(e.text), prefixes);
 
             } else if constexpr (std::is_same_v<T, PrivateMessage>) {
@@ -640,22 +717,22 @@ void MainWindow::onEvent(const Event& event) {
                 // what a query is, and burying it in the status window loses
                 // conversations.
                 const QString from = qs(e.from.nick);
-                if (findWindow(from) == nullptr) {
-                    openWindow(from, WindowKind::Query);
+                if (findWindow(server, from) == nullptr) {
+                    openWindow(server, from, WindowKind::Query);
                 }
-                appendTo(from, e.action ? LineKind::Action : LineKind::Message, from, qs(e.text));
+                appendTo(server, from, e.action ? LineKind::Action : LineKind::Message, from, qs(e.text));
 
             } else if constexpr (std::is_same_v<T, NoticeMessage>) {
                 const QString target =
-                    session_.network().isChannel(e.target) ? qs(e.target) : kStatusKey;
-                appendTo(target, LineKind::Notice, qs(e.from.nick), qs(e.text));
+                    server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey;
+                appendTo(server, target, LineKind::Notice, qs(e.from.nick), qs(e.text));
 
             } else if constexpr (std::is_same_v<T, Joined>) {
                 if (e.self) {
                     // Our own arrival: a datestamp is more use than our own
                     // nick and host, which we already know.
-                    activateWindow(openWindow(qs(e.channel), WindowKind::Channel));
-                    appendTo(qs(e.channel), LineKind::Join, QString(),
+                    activateWindow(openWindow(server, qs(e.channel), WindowKind::Channel));
+                    appendTo(server, qs(e.channel), LineKind::Join, QString(),
                          tr("Joined %1 at %2")
                              .arg(qs(e.channel),
                                   QDateTime::currentDateTime().toString(
@@ -663,51 +740,51 @@ void MainWindow::onEvent(const Event& event) {
                 } else {
                     // Someone else: their nick is the news; the user@host is
                     // noise on the join line and stays out of it.
-                    appendTo(qs(e.channel), LineKind::Join, QString(),
+                    appendTo(server, qs(e.channel), LineKind::Join, QString(),
                          tr("%1 has joined %2").arg(qs(e.who.nick), qs(e.channel)));
                 }
-                refreshUsers(qs(e.channel));
+                refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Parted>) {
-                appendTo(qs(e.channel), LineKind::Part, QString(),
+                appendTo(server, qs(e.channel), LineKind::Part, QString(),
                      e.reason.empty()
                          ? tr("%1 has left %2").arg(qs(e.who.nick), qs(e.channel))
                          : tr("%1 has left %2 (%3)")
                                .arg(qs(e.who.nick), qs(e.channel), qs(e.reason)));
                 if (e.self) {
-                    closeWindow(qs(e.channel));
+                    closeWindow(server, qs(e.channel));
                 } else {
-                    refreshUsers(qs(e.channel));
+                    refreshUsers(server, qs(e.channel));
                 }
 
             } else if constexpr (std::is_same_v<T, Kicked>) {
-                appendTo(qs(e.channel), LineKind::Kick, QString(),
+                appendTo(server, qs(e.channel), LineKind::Kick, QString(),
                      tr("%1 was kicked by %2 (%3)")
                          .arg(qs(e.who), qs(e.by.nick), qs(e.reason)));
                 if (e.self) {
-                    closeWindow(qs(e.channel));
+                    closeWindow(server, qs(e.channel));
                 } else {
-                    refreshUsers(qs(e.channel));
+                    refreshUsers(server, qs(e.channel));
                 }
 
             } else if constexpr (std::is_same_v<T, Quit>) {
-                appendToAll(e.channels, LineKind::Quit, QString(),
+                appendToAll(server, e.channels, LineKind::Quit, QString(),
                                e.reason.empty()
                                    ? tr("%1 has quit").arg(qs(e.who.nick))
                                    : tr("%1 has quit (%2)")
                                          .arg(qs(e.who.nick), qs(e.reason)));
                 for (const std::string& channel : e.channels) {
-                    refreshUsers(qs(channel));
+                    refreshUsers(server, qs(channel));
                 }
 
             } else if constexpr (std::is_same_v<T, NickChanged>) {
                 const QString text =
                     e.self ? tr("You are now known as %1").arg(qs(e.to))
                            : tr("%1 is now known as %2").arg(qs(e.from), qs(e.to));
-                for (const Channel& channel : session_.network().channels()) {
-                    if (channel.hasUser(e.to, session_.network().caseMapping())) {
-                        appendTo(qs(channel.name()), LineKind::NickChange, QString(), text);
-                        refreshUsers(qs(channel.name()));
+                for (const Channel& channel : server->session().network().channels()) {
+                    if (channel.hasUser(e.to, server->session().network().caseMapping())) {
+                        appendTo(server, qs(channel.name()), LineKind::NickChange, QString(), text);
+                        refreshUsers(server, qs(channel.name()));
                     }
                 }
                 if (e.self) {
@@ -715,10 +792,10 @@ void MainWindow::onEvent(const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, TopicChanged>) {
-                if (ChatWindow* window = findWindow(qs(e.channel))) {
+                if (ChatWindow* window = findWindow(server, qs(e.channel))) {
                     window->setTopic(qs(e.topic));
                 }
-                appendTo(qs(e.channel), LineKind::Topic, QString(),
+                appendTo(server, qs(e.channel), LineKind::Topic, QString(),
                      e.who.empty() ? tr("Topic: %1").arg(qs(e.topic))
                                    : tr("%1 changed the topic to: %2")
                                          .arg(qs(e.who.nick), qs(e.topic)));
@@ -728,14 +805,14 @@ void MainWindow::onEvent(const Event& event) {
                 for (const std::string& arg : e.args) {
                     args += QLatin1Char(' ') + qs(arg);
                 }
-                appendTo(qs(e.target), LineKind::Mode, QString(),
+                appendTo(server, qs(e.target), LineKind::Mode, QString(),
                      tr("%1 sets mode %2%3")
                          .arg(e.who.empty() ? tr("server") : qs(e.who.nick), qs(e.modes),
                               args));
-                refreshUsers(qs(e.target));
+                refreshUsers(server, qs(e.target));
 
             } else if constexpr (std::is_same_v<T, NamesComplete>) {
-                refreshUsers(qs(e.channel));
+                refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Numeric>) {
                 QStringList params;
@@ -757,7 +834,7 @@ void MainWindow::onEvent(const Event& event) {
                         break;
                     default:
                         if (!e.text.empty()) {
-                            appendTo(kStatusKey, LineKind::Server, QString(), qs(e.text));
+                            appendTo(server, kStatusKey, LineKind::Server, QString(), qs(e.text));
                         }
                         break;
                 }
@@ -767,7 +844,7 @@ void MainWindow::onEvent(const Event& event) {
                 // the server sends, so it changes what the client can be
                 // expected to display.
                 if (e.enabled.empty()) {
-                    appendTo(kStatusKey, LineKind::Server, QString(),
+                    appendTo(server, kStatusKey, LineKind::Server, QString(),
                              tr("No capabilities in force."));
                 } else {
                     QStringList names;
@@ -775,12 +852,12 @@ void MainWindow::onEvent(const Event& event) {
                     for (const std::string& name : e.enabled) {
                         names.append(qs(name));
                     }
-                    appendTo(kStatusKey, LineKind::Server, QString(),
+                    appendTo(server, kStatusKey, LineKind::Server, QString(),
                              tr("Capabilities: %1").arg(names.join(QStringLiteral(", "))));
                 }
 
             } else if constexpr (std::is_same_v<T, ServerError>) {
-                appendTo(kStatusKey, LineKind::Error, QString(), qs(e.text));
+                appendTo(server, kStatusKey, LineKind::Error, QString(), qs(e.text));
             }
             // RawIn and RawOut are deliberately not displayed here; the
             // headless client is where the wire form belongs.
@@ -801,16 +878,16 @@ void MainWindow::handleInput(const QString& target, const QString& text) {
                  tr("No target for this window — try /join #channel"));
             return;
         }
-        session_.privmsg(target.toStdString(), text.toStdString());
-        appendTo(target, LineKind::OwnMessage, qs(session_.network().myNick()), text);
+        active_->session().privmsg(target.toStdString(), text.toStdString());
+        appendTo(target, LineKind::OwnMessage, qs(active_->session().network().myNick()), text);
         return;
     }
 
     // "//text" escapes a leading slash, for the rare line that starts with one.
     if (text.startsWith(QStringLiteral("//"))) {
         const QString body = text.mid(1);
-        session_.privmsg(target.toStdString(), body.toStdString());
-        appendTo(target, LineKind::OwnMessage, qs(session_.network().myNick()), body);
+        active_->session().privmsg(target.toStdString(), body.toStdString());
+        appendTo(target, LineKind::OwnMessage, qs(active_->session().network().myNick()), body);
         return;
     }
 
@@ -928,11 +1005,11 @@ void MainWindow::usageError(const QString& target, const QString& name) {
 
 QString MainWindow::channelFor(const QString& target, QString& rest, const QString& name) {
     const auto [head, tail] = firstWord(rest);
-    if (!head.isEmpty() && session_.network().isChannel(head.toStdString())) {
+    if (!head.isEmpty() && active_->session().network().isChannel(head.toStdString())) {
         rest = tail;
         return head;
     }
-    if (!target.isEmpty() && session_.network().isChannel(target.toStdString())) {
+    if (!target.isEmpty() && active_->session().network().isChannel(target.toStdString())) {
         return target;
     }
     appendTo(target, LineKind::Error, QString(),
@@ -950,7 +1027,7 @@ void MainWindow::cmdJoin(const QString& target, const QString& rest) {
     // "#a,#b key1,key2" is one JOIN on the wire, so the split is only into
     // channels and keys, never into separate commands.
     const auto [channels, key] = firstWord(rest);
-    session_.join(channels.toStdString(), key.toStdString());
+    active_->session().join(channels.toStdString(), key.toStdString());
 }
 
 void MainWindow::cmdPart(const QString& target, const QString& rest) {
@@ -959,11 +1036,11 @@ void MainWindow::cmdPart(const QString& target, const QString& rest) {
     if (channel.isEmpty()) {
         return;
     }
-    session_.part(channel.toStdString(), remainder.toStdString());
+    active_->session().part(channel.toStdString(), remainder.toStdString());
 }
 
 void MainWindow::cmdPartAll(const QString& target, const QString& rest) {
-    const auto& channels = session_.network().channels();
+    const auto& channels = active_->session().network().channels();
     if (channels.empty()) {
         appendTo(target, LineKind::Error, QString(), tr("You are not on any channel."));
         return;
@@ -975,7 +1052,7 @@ void MainWindow::cmdPartAll(const QString& target, const QString& rest) {
         names.push_back(channel.name());
     }
     for (const std::string& channel : names) {
-        session_.part(channel, rest.toStdString());
+        active_->session().part(channel, rest.toStdString());
     }
 }
 
@@ -985,8 +1062,8 @@ void MainWindow::cmdHop(const QString& target, const QString& rest) {
     if (channel.isEmpty()) {
         return;
     }
-    session_.part(channel.toStdString(), remainder.toStdString());
-    session_.join(channel.toStdString());
+    active_->session().part(channel.toStdString(), remainder.toStdString());
+    active_->session().join(channel.toStdString());
 }
 
 // --- talking ---------------------------------------------------------------
@@ -997,11 +1074,11 @@ void MainWindow::cmdMsg(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("msg"));
         return;
     }
-    session_.privmsg(to.toStdString(), body.toStdString());
-    if (findWindow(to) == nullptr && !session_.network().isChannel(to.toStdString())) {
+    active_->session().privmsg(to.toStdString(), body.toStdString());
+    if (findWindow(to) == nullptr && !active_->session().network().isChannel(to.toStdString())) {
         openWindow(to, WindowKind::Query);
     }
-    appendTo(to, LineKind::OwnMessage, qs(session_.network().myNick()), body);
+    appendTo(to, LineKind::OwnMessage, qs(active_->session().network().myNick()), body);
 }
 
 void MainWindow::cmdNotice(const QString& target, const QString& rest) {
@@ -1010,8 +1087,8 @@ void MainWindow::cmdNotice(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("notice"));
         return;
     }
-    session_.notice(to.toStdString(), body.toStdString());
-    appendTo(to, LineKind::Notice, qs(session_.network().myNick()), body);
+    active_->session().notice(to.toStdString(), body.toStdString());
+    appendTo(to, LineKind::Notice, qs(active_->session().network().myNick()), body);
 }
 
 void MainWindow::cmdSay(const QString& target, const QString& rest) {
@@ -1020,8 +1097,8 @@ void MainWindow::cmdSay(const QString& target, const QString& rest) {
                  tr("No target for this window — try /join #channel"));
         return;
     }
-    session_.privmsg(target.toStdString(), rest.toStdString());
-    appendTo(target, LineKind::OwnMessage, qs(session_.network().myNick()), rest);
+    active_->session().privmsg(target.toStdString(), rest.toStdString());
+    appendTo(target, LineKind::OwnMessage, qs(active_->session().network().myNick()), rest);
 }
 
 void MainWindow::cmdMe(const QString& target, const QString& rest) {
@@ -1030,8 +1107,8 @@ void MainWindow::cmdMe(const QString& target, const QString& rest) {
                  tr("No target for this window — try /join #channel"));
         return;
     }
-    session_.action(target.toStdString(), rest.toStdString());
-    appendTo(target, LineKind::Action, qs(session_.network().myNick()), rest);
+    active_->session().action(target.toStdString(), rest.toStdString());
+    appendTo(target, LineKind::Action, qs(active_->session().network().myNick()), rest);
 }
 
 void MainWindow::cmdDescribe(const QString& target, const QString& rest) {
@@ -1040,8 +1117,8 @@ void MainWindow::cmdDescribe(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("describe"));
         return;
     }
-    session_.action(to.toStdString(), body.toStdString());
-    appendTo(to, LineKind::Action, qs(session_.network().myNick()), body);
+    active_->session().action(to.toStdString(), body.toStdString());
+    appendTo(to, LineKind::Action, qs(active_->session().network().myNick()), body);
 }
 
 void MainWindow::cmdAmsg(const QString& target, const QString& rest) {
@@ -1049,13 +1126,13 @@ void MainWindow::cmdAmsg(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("amsg"));
         return;
     }
-    if (session_.network().channels().empty()) {
+    if (active_->session().network().channels().empty()) {
         appendTo(target, LineKind::Error, QString(), tr("You are not on any channel."));
         return;
     }
-    for (const Channel& channel : session_.network().channels()) {
-        session_.privmsg(channel.name(), rest.toStdString());
-        appendTo(qs(channel.name()), LineKind::OwnMessage, qs(session_.network().myNick()),
+    for (const Channel& channel : active_->session().network().channels()) {
+        active_->session().privmsg(channel.name(), rest.toStdString());
+        appendTo(qs(channel.name()), LineKind::OwnMessage, qs(active_->session().network().myNick()),
                  rest);
     }
 }
@@ -1065,13 +1142,13 @@ void MainWindow::cmdAme(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("ame"));
         return;
     }
-    if (session_.network().channels().empty()) {
+    if (active_->session().network().channels().empty()) {
         appendTo(target, LineKind::Error, QString(), tr("You are not on any channel."));
         return;
     }
-    for (const Channel& channel : session_.network().channels()) {
-        session_.action(channel.name(), rest.toStdString());
-        appendTo(qs(channel.name()), LineKind::Action, qs(session_.network().myNick()), rest);
+    for (const Channel& channel : active_->session().network().channels()) {
+        active_->session().action(channel.name(), rest.toStdString());
+        appendTo(qs(channel.name()), LineKind::Action, qs(active_->session().network().myNick()), rest);
     }
 }
 
@@ -1083,8 +1160,8 @@ void MainWindow::cmdQuery(const QString& target, const QString& rest) {
     }
     activateWindow(openWindow(nick, WindowKind::Query));
     if (!body.isEmpty()) {
-        session_.privmsg(nick.toStdString(), body.toStdString());
-        appendTo(nick, LineKind::OwnMessage, qs(session_.network().myNick()), body);
+        active_->session().privmsg(nick.toStdString(), body.toStdString());
+        appendTo(nick, LineKind::OwnMessage, qs(active_->session().network().myNick()), body);
     }
 }
 
@@ -1096,7 +1173,7 @@ void MainWindow::cmdNick(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("nick"));
         return;
     }
-    session_.sendCommand("NICK", {nick.toStdString()});
+    active_->session().sendCommand("NICK", {nick.toStdString()});
 }
 
 void MainWindow::cmdAway(const QString& target, const QString& rest) {
@@ -1104,16 +1181,16 @@ void MainWindow::cmdAway(const QString& target, const QString& rest) {
     // An AWAY with no reason is how the protocol spells "back", which is why
     // /back below is the same command with nothing in it.
     if (rest.trimmed().isEmpty()) {
-        session_.sendCommand("AWAY", {});
+        active_->session().sendCommand("AWAY", {});
     } else {
-        session_.sendCommand("AWAY", {rest.toStdString()}, true);
+        active_->session().sendCommand("AWAY", {rest.toStdString()}, true);
     }
 }
 
 void MainWindow::cmdBack(const QString& target, const QString& rest) {
     Q_UNUSED(target);
     Q_UNUSED(rest);
-    session_.sendCommand("AWAY", {});
+    active_->session().sendCommand("AWAY", {});
 }
 
 // --- channels --------------------------------------------------------------
@@ -1125,9 +1202,9 @@ void MainWindow::cmdTopic(const QString& target, const QString& rest) {
         return;
     }
     if (remainder.isEmpty()) {
-        session_.sendCommand("TOPIC", {channel.toStdString()});
+        active_->session().sendCommand("TOPIC", {channel.toStdString()});
     } else {
-        session_.sendCommand("TOPIC", {channel.toStdString(), remainder.toStdString()}, true);
+        active_->session().sendCommand("TOPIC", {channel.toStdString(), remainder.toStdString()}, true);
     }
 }
 
@@ -1137,16 +1214,16 @@ void MainWindow::cmdNames(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("names"));
         return;
     }
-    session_.sendCommand("NAMES", {channel.toStdString()});
+    active_->session().sendCommand("NAMES", {channel.toStdString()});
 }
 
 void MainWindow::cmdList(const QString& target, const QString& rest) {
     Q_UNUSED(target);
     if (rest.trimmed().isEmpty()) {
-        session_.sendCommand("LIST", {});
+        active_->session().sendCommand("LIST", {});
         return;
     }
-    session_.sendCommand("LIST", {rest.trimmed().toStdString()});
+    active_->session().sendCommand("LIST", {rest.trimmed().toStdString()});
 }
 
 void MainWindow::cmdInvite(const QString& target, const QString& rest) {
@@ -1159,7 +1236,7 @@ void MainWindow::cmdInvite(const QString& target, const QString& rest) {
     if (channel.isEmpty()) {
         return;
     }
-    session_.sendCommand("INVITE", {nick.toStdString(), channel.toStdString()});
+    active_->session().sendCommand("INVITE", {nick.toStdString(), channel.toStdString()});
 }
 
 void MainWindow::cmdKick(const QString& target, const QString& rest) {
@@ -1174,9 +1251,9 @@ void MainWindow::cmdKick(const QString& target, const QString& rest) {
         return;
     }
     if (reason.isEmpty()) {
-        session_.sendCommand("KICK", {channel.toStdString(), nick.toStdString()});
+        active_->session().sendCommand("KICK", {channel.toStdString(), nick.toStdString()});
     } else {
-        session_.sendCommand("KICK",
+        active_->session().sendCommand("KICK",
                              {channel.toStdString(), nick.toStdString(), reason.toStdString()},
                              true);
     }
@@ -1187,8 +1264,8 @@ void MainWindow::cmdMode(const QString& target, const QString& rest) {
     if (remainder.isEmpty()) {
         // Bare /mode in a channel window asks what the modes are, which is the
         // question a bare /mode is usually meant to be.
-        if (!target.isEmpty() && session_.network().isChannel(target.toStdString())) {
-            session_.sendCommand("MODE", {target.toStdString()});
+        if (!target.isEmpty() && active_->session().network().isChannel(target.toStdString())) {
+            active_->session().sendCommand("MODE", {target.toStdString()});
             return;
         }
         usageError(target, QStringLiteral("mode"));
@@ -1215,7 +1292,7 @@ void MainWindow::cmdMode(const QString& target, const QString& rest) {
          remainder.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         params.push_back(word.toStdString());
     }
-    session_.sendCommand("MODE", params);
+    active_->session().sendCommand("MODE", params);
 }
 
 void MainWindow::applyPrefixMode(const QString& target, const QString& rest,
@@ -1233,7 +1310,7 @@ void MainWindow::applyPrefixMode(const QString& target, const QString& rest,
 
     // MODES says how many mode changes the server will take in one line. Going
     // over it gets the tail silently dropped, so the list is sent in batches.
-    const int batch = std::max(1, session_.network().isupport().number("MODES", 3));
+    const int batch = std::max(1, active_->session().network().isupport().number("MODES", 3));
     for (int start = 0; start < nicks.size(); start += batch) {
         const QStringList slice = nicks.mid(start, batch);
         std::vector<std::string> params;
@@ -1242,7 +1319,7 @@ void MainWindow::applyPrefixMode(const QString& target, const QString& rest,
         for (const QString& nick : slice) {
             params.push_back(nick.toStdString());
         }
-        session_.sendCommand("MODE", params);
+        active_->session().sendCommand("MODE", params);
     }
 }
 
@@ -1274,7 +1351,7 @@ void MainWindow::cmdWhowas(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("whowas"));
         return;
     }
-    session_.sendCommand("WHOWAS", {nick.toStdString()});
+    active_->session().sendCommand("WHOWAS", {nick.toStdString()});
 }
 
 void MainWindow::cmdCtcp(const QString& target, const QString& rest) {
@@ -1288,7 +1365,7 @@ void MainWindow::cmdCtcp(const QString& target, const QString& rest) {
     if (!args.isEmpty()) {
         body += QLatin1Char(' ') + args;
     }
-    session_.privmsg(to.toStdString(), "\x01" + body.toStdString() + "\x01");
+    active_->session().privmsg(to.toStdString(), "\x01" + body.toStdString() + "\x01");
     appendTo(target, LineKind::Server, QString(),
              tr("[ctcp] %1 to %2").arg(body, to));
 }
@@ -1302,7 +1379,7 @@ void MainWindow::cmdPing(const QString& target, const QString& rest) {
     // Seconds, because that is what the reply is compared against by every
     // other client that will ever answer this.
     const QString stamp = QString::number(QDateTime::currentSecsSinceEpoch());
-    session_.privmsg(nick.toStdString(), "\x01PING " + stamp.toStdString() + "\x01");
+    active_->session().privmsg(nick.toStdString(), "\x01PING " + stamp.toStdString() + "\x01");
     appendTo(target, LineKind::Server, QString(), tr("[ctcp] PING to %1").arg(nick));
 }
 
@@ -1336,22 +1413,29 @@ void MainWindow::cmdRaw(const QString& target, const QString& rest) {
                  tr("Unparseable: %1").arg(qs(std::string(describe(parsed.error)))));
         return;
     }
-    session_.send(parsed.message);
+    active_->session().send(parsed.message);
 }
 
 void MainWindow::cmdDisconnect(const QString& target, const QString& rest) {
     Q_UNUSED(rest);
-    if (!connection_.isConnected()) {
+    if (!active_->connection().isConnected()) {
         appendTo(target, LineKind::Error, QString(), tr("Not connected."));
         return;
     }
-    connection_.disconnectFromServer();
+    active_->connection().disconnectFromServer();
 }
 
 void MainWindow::cmdQuit(const QString& target, const QString& rest) {
     Q_UNUSED(target);
     quitting_ = true;
-    session_.quit(rest.isEmpty() ? defaultQuitMessage() : rest.toStdString());
+    // One reason on every open network. /quit ends the client, so it ends all
+    // its connections, not only the one it was typed on.
+    const std::string reason = rest.isEmpty() ? defaultQuitMessage() : rest.toStdString();
+    for (const auto& server : servers_) {
+        if (server->connection().isConnected()) {
+            server->session().quit(reason);
+        }
+    }
     close();
 }
 
@@ -1362,7 +1446,7 @@ void MainWindow::runWhois(const QString& target, const QString& nick) {
     }
     whoisTarget_ = target;
     whoisOutstanding_ = true;
-    session_.sendCommand("WHOIS", {nick.trimmed().toStdString()});
+    active_->session().sendCommand("WHOIS", {nick.trimmed().toStdString()});
 }
 
 namespace {
@@ -1650,41 +1734,66 @@ void MainWindow::showHelp(const QString& target) {
 void MainWindow::refreshTree() {
     tree_->clear();
 
-    networkItem_ = new QTreeWidgetItem(tree_);
-    networkItem_->setText(0, qs(std::string(session_.network().name())).isEmpty()
-                                 ? tr("(not connected)")
-                                 : qs(std::string(session_.network().name())));
-    networkItem_->setData(0, Qt::UserRole, kStatusKey);
-    networkItem_->setExpanded(true);
-
     QFont bold = tree_->font();
     bold.setBold(true);
 
-    for (auto it = windows_.constBegin(); it != windows_.constEnd(); ++it) {
-        ChatWindow* window = it.value();
-        if (window->target().isEmpty()) {
-            continue;
+    // One top-level node per open network, in the order they were opened, with
+    // that network's channels and queries beneath it. The active network's
+    // node is drawn bold so it is clear which one input is going to.
+    for (const auto& server : servers_) {
+        auto* networkItem = new QTreeWidgetItem(tree_);
+        const QString name = qs(std::string(server->session().network().name()));
+        // Cache the live name as the node's label. It survives a disconnect,
+        // which blanks the live name, so the node keeps its identity rather
+        // than reverting to "(not connected)".
+        if (!name.isEmpty()) {
+            server->displayName = name;
         }
-        auto* item = new QTreeWidgetItem(networkItem_);
-        item->setText(0, window->target());
-        item->setData(0, Qt::UserRole, window->target());
-        // Unread traffic goes bold; being mentioned goes bold and coloured,
-        // because that is the one a user must not miss.
-        if (window->hasHighlight()) {
-            item->setFont(0, bold);
-            item->setForeground(0, theme_.error);
-        } else if (window->hasUnread()) {
-            item->setFont(0, bold);
-            item->setForeground(0, theme_.join);
+        networkItem->setText(0, name.isEmpty()
+                                    ? (server->displayName.isEmpty() ? tr("(not connected)")
+                                                                     : server->displayName)
+                                    : name);
+        // The network row activates that network's status window.
+        networkItem->setData(0, Qt::UserRole, windowKey(server.get(), QString()));
+        networkItem->setExpanded(true);
+        if (server.get() == active_) {
+            networkItem->setFont(0, bold);
+        }
+
+        // The windows belonging to this network, sorted by name. windows_ is
+        // one flat map across all networks, so it is filtered by owner here.
+        std::vector<ChatWindow*> owned;
+        for (auto it = windows_.constBegin(); it != windows_.constEnd(); ++it) {
+            ChatWindow* window = it.value();
+            if (window->server() == server.get() && !window->target().isEmpty()) {
+                owned.push_back(window);
+            }
+        }
+        std::sort(owned.begin(), owned.end(), [](ChatWindow* a, ChatWindow* b) {
+            return a->target().compare(b->target(), Qt::CaseInsensitive) < 0;
+        });
+
+        for (ChatWindow* window : owned) {
+            auto* item = new QTreeWidgetItem(networkItem);
+            item->setText(0, window->target());
+            item->setData(0, Qt::UserRole, windowKey(server.get(), window->target()));
+            // Unread traffic goes bold; being mentioned goes bold and coloured,
+            // because that is the one a user must not miss.
+            if (window->hasHighlight()) {
+                item->setFont(0, bold);
+                item->setForeground(0, theme_.error);
+            } else if (window->hasUnread()) {
+                item->setFont(0, bold);
+                item->setForeground(0, theme_.join);
+            }
         }
     }
-    tree_->sortItems(0, Qt::AscendingOrder);
 }
 
 void MainWindow::updateStatusBar() {
-    const QString nick = qs(session_.network().myNick());
+    const QString nick = qs(active_->session().network().myNick());
     statusNick_->setText(nick.isEmpty() ? tr("no nick") : nick);
-    statusServer_->setText(session_.registered() ? qs(std::string(session_.network().name()))
+    statusServer_->setText(active_->session().registered() ? qs(std::string(active_->session().network().name()))
                                                  : tr("offline"));
     statusLag_->setText(QString());
     setWindowTitle(nick.isEmpty() ? tr("MiracleIRC")
@@ -1693,7 +1802,100 @@ void MainWindow::updateStatusBar() {
 }
 
 void MainWindow::autoJoin(const QString& channel) {
-    pendingJoins_.append(channel);
+    // Called before the window is shown, for the --channel flag: there is only
+    // the first network then, and it is the one that channel belongs to.
+    servers_.front()->pendingJoins.append(channel);
+}
+
+void MainWindow::saveOpenNetworks() {
+    QSettings settings;
+    // Cleared first: beginWriteArray leaves entries past the new end in place,
+    // so an old, longer list would otherwise show through.
+    settings.remove(QStringLiteral("session/networks"));
+    settings.beginWriteArray(QStringLiteral("session/networks"));
+    int idx = 0;
+    for (const auto& server : servers_) {
+        if (!server->connection().isConnected() || server->host.isEmpty()) {
+            continue;  // only networks actually open are worth restoring
+        }
+        settings.setArrayIndex(idx++);
+        settings.setValue(QStringLiteral("host"), server->host);
+        settings.setValue(QStringLiteral("port"), server->port);
+        settings.setValue(QStringLiteral("tls"), server->tls);
+        QStringList channels;
+        for (const Channel& channel : server->session().network().channels()) {
+            channels.append(qs(channel.name()));
+        }
+        settings.setValue(QStringLiteral("channels"), channels);
+    }
+    settings.endArray();
+}
+
+void MainWindow::restoreOpenNetworks() {
+    QSettings settings;
+
+    struct Saved {
+        QString host;
+        std::uint16_t port = 6697;
+        bool tls = true;
+        QStringList channels;
+    };
+    std::vector<Saved> saved;
+    const int count = settings.beginReadArray(QStringLiteral("session/networks"));
+    saved.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        settings.setArrayIndex(i);
+        Saved s;
+        s.host = settings.value(QStringLiteral("host")).toString();
+        if (s.host.isEmpty()) {
+            continue;
+        }
+        s.port = static_cast<std::uint16_t>(
+            settings.value(QStringLiteral("port"), 6697).toUInt());
+        s.tls = settings.value(QStringLiteral("tls"), true).toBool();
+        s.channels = settings.value(QStringLiteral("channels")).toStringList();
+        saved.push_back(std::move(s));
+    }
+    settings.endArray();
+
+    if (saved.empty()) {
+        return;
+    }
+
+    // The identity to dial with: the first network's, overlaid by whatever the
+    // Connect dialog saved. Applied to the first network too, so an auto-dial
+    // uses the same nick a manual Connect would.
+    SessionConfig baseConfig = servers_.front()->session().config();
+    const QString savedNick = settings.value(QStringLiteral("identity/nick")).toString();
+    if (!savedNick.isEmpty()) {
+        baseConfig.nick = savedNick.toStdString();
+    }
+    const QString savedName = settings.value(QStringLiteral("identity/name")).toString();
+    if (!savedName.isEmpty()) {
+        baseConfig.realName = savedName.toStdString();
+    }
+    const QString savedUser = settings.value(QStringLiteral("identity/user")).toString();
+    baseConfig.user = savedUser.isEmpty() ? baseConfig.nick : savedUser.toStdString();
+    const QString savedAlt = settings.value(QStringLiteral("identity/alt")).toString();
+    baseConfig.alternativeNicks =
+        savedAlt.isEmpty() ? std::vector<std::string>{}
+                           : std::vector<std::string>{savedAlt.toStdString()};
+    servers_.front()->session().setConfig(baseConfig);
+
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+        const Saved& s = saved[i];
+        // The first saved network reuses the network the window opened with;
+        // the rest each get a fresh one.
+        ServerConnection* server =
+            (i == 0) ? servers_.front().get() : addServer(baseConfig, s.host);
+        server->pendingJoins += s.channels;
+        active_ = server;
+        connectToServer(s.host, s.port, s.tls);
+    }
+
+    // Leave the first network in front, as the one the user is likeliest to
+    // want, rather than whichever dialled last.
+    activateWindow(statusWindow(servers_.front().get()));
 }
 
 void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool useTls,
@@ -1701,6 +1903,12 @@ void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool u
     lastHost_ = host;
     lastPort_ = port;
     lastUseTls_ = useTls;
+
+    // Remembered on the network itself too, so the set of open networks can be
+    // written out on close and dialled again next launch.
+    active_->host = host;
+    active_->port = port;
+    active_->tls = useTls;
 
     // Remembered across runs: the next launch's Connect goes straight here
     // without asking again. Only host, port and TLS — never the "trust an
@@ -1710,8 +1918,8 @@ void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool u
     settings.setValue(QStringLiteral("server/port"), port);
     settings.setValue(QStringLiteral("server/tls"), useTls);
 
-    connection_.setAllowInvalidCertificates(allowInvalidCertificates);
-    connection_.connectToServer(host, port, useTls);
+    active_->connection().setAllowInvalidCertificates(allowInvalidCertificates);
+    active_->connection().connectToServer(host, port, useTls);
 }
 
 bool MainWindow::confirmCertificate(const QString& host, const QList<QSslError>& errors,
@@ -1778,7 +1986,7 @@ void MainWindow::showConnectDialog() {
     // whatever the dialog saved last time; and the server from the last one
     // connected to, with the recent list in the drop-down.
     QSettings settings;
-    const SessionConfig& cfg = session_.config();
+    const SessionConfig& cfg = active_->session().config();
     const QString altDefault =
         cfg.alternativeNicks.empty() ? QString() : qs(cfg.alternativeNicks.front());
     dialog.setIdentity(
@@ -1788,13 +1996,17 @@ void MainWindow::showConnectDialog() {
         settings.value(QStringLiteral("identity/user"), qs(cfg.user)).toString());
     dialog.setServerHistory(settings.value(QStringLiteral("server/history")).toStringList());
     dialog.setServer(lastHost_, lastPort_, lastUseTls_);
+    // Default to a new network when the current one is already busy, so a
+    // second Connect does the natural thing without a tick; on a free window
+    // it stays off and Connect fills the window you are in.
+    dialog.setNewNetworkDefault(active_->connection().isConnected());
 
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
 
-    // Apply the chosen identity to the session before any connection opens,
-    // and remember it for next time.
+    // The identity the dialog carries. It becomes the new network's identity
+    // when "new network" is set, and otherwise replaces the current one.
     SessionConfig next = cfg;
     if (!dialog.nick().isEmpty()) {
         next.nick = dialog.nick().toStdString();
@@ -1806,15 +2018,26 @@ void MainWindow::showConnectDialog() {
     next.alternativeNicks = dialog.alternative().isEmpty()
                                 ? std::vector<std::string>{}
                                 : std::vector<std::string>{dialog.alternative().toStdString()};
-    session_.setConfig(next);
 
     settings.setValue(QStringLiteral("identity/nick"), dialog.nick());
     settings.setValue(QStringLiteral("identity/alt"), dialog.alternative());
     settings.setValue(QStringLiteral("identity/name"), dialog.realName());
     settings.setValue(QStringLiteral("identity/user"), dialog.user());
 
-    // OK keeps the identity; Connect also opens the connection.
-    if (dialog.shouldConnect() && !dialog.host().isEmpty()) {
+    const bool opening = dialog.shouldConnect() && !dialog.host().isEmpty();
+    if (opening && dialog.newNetwork()) {
+        // A fresh network in its own window, carrying this identity. addServer
+        // makes it the active one, so the connectToServer below opens it.
+        addServer(next, dialog.host());
+    } else {
+        // OK keeps the identity on the current network; Connect-on-this-network
+        // does the same and then opens it just below.
+        active_->session().setConfig(next);
+    }
+
+    // OK keeps the identity; Connect also opens the connection — on whichever
+    // network is now active (the new one, or the current one).
+    if (opening) {
         QStringList history = settings.value(QStringLiteral("server/history")).toStringList();
         history.removeAll(dialog.host());
         history.prepend(dialog.host());
@@ -1894,13 +2117,13 @@ void MainWindow::rebuildFavouritesMenu() {
     for (const QString& channel : favourites) {
         connect(menu->addAction(channel), &QAction::triggered, this,
                 [this, channel]() {
-                    if (!session_.registered()) {
+                    if (!active_->session().registered()) {
                         appendTo(kStatusKey, LineKind::Error, QString(),
                                  tr("Not connected — connect before joining %1.")
                                      .arg(channel));
                         return;
                     }
-                    session_.join(channel.toStdString());
+                    active_->session().join(channel.toStdString());
                 });
     }
 
@@ -2086,8 +2309,11 @@ void MainWindow::offerRestart() {
     const QString program = QCoreApplication::applicationFilePath();
     if (QProcess::startDetached(program, {})) {
         quitting_ = true;
-        if (connection_.isConnected()) {
-            session_.quit(defaultQuitMessage());
+        const std::string reason = defaultQuitMessage();
+        for (const auto& server : servers_) {
+            if (server->connection().isConnected()) {
+                server->session().quit(reason);
+            }
         }
         close();
     } else {
@@ -2098,14 +2324,25 @@ void MainWindow::offerRestart() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (!quitting_ && connection_.isConnected()) {
-        quitting_ = true;
-        session_.quit(defaultQuitMessage());
+    // Snapshot what is open before any of it is torn down, so the next launch
+    // can dial the same networks and rejoin the same channels.
+    saveOpenNetworks();
+
+    // Every open network leaves cleanly, not just the active one: closing the
+    // client should say goodbye on all of them.
+    const std::string reason = defaultQuitMessage();
+    for (const auto& server : servers_) {
+        if (server->connection().isConnected()) {
+            if (!quitting_) {
+                server->session().quit(reason);
+            }
+            // Whatever wrote the QUIT — here, or the command that asked to
+            // close — it is still in the socket buffer; push it out before the
+            // event loop that would have flushed it stops.
+            server->connection().flush();
+        }
     }
-    // Whether the QUIT was written just above or by the command that asked to
-    // close, it is still sitting in the socket buffer; push it out before the
-    // event loop that would have flushed it stops.
-    connection_.flush();
+    quitting_ = true;
     event->accept();
     QApplication::quit();
 }

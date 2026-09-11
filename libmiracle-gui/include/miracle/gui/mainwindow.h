@@ -211,6 +211,23 @@ private:
     void cmdIgnore(const QString& target, const QString& rest);
     void cmdUnignore(const QString& target, const QString& rest);
     void cmdDcc(const QString& target, const QString& rest);
+    void cmdAlias(const QString& target, const QString& rest);
+    void cmdUnalias(const QString& target, const QString& rest);
+    void cmdOn(const QString& target, const QString& rest);
+    void cmdScripts(const QString& target, const QString& rest);
+
+    /// Runs a script body against `target`: substitutes identifiers ($me,
+    /// $nick, $chan, $1, $2-, ...) from `args`/`nick`, then runs each
+    /// "|"-separated command. `depth` guards against an alias calling itself.
+    void runScript(const QString& target, const QString& body, const QStringList& args,
+                   const QString& nick, int depth = 0);
+
+    /// If `name` names an alias, expands and runs it and returns true.
+    [[nodiscard]] bool runAlias(const QString& target, const QString& name, const QString& rest,
+                                int depth);
+
+    /// Fires any matching `on TEXT` handler for a message.
+    void fireTextEvents(const QString& target, const QString& nick, const QString& text);
 
     /// True when a message from `from` should be suppressed, i.e. its
     /// nick!user@host matches a mask on the ignore list.
@@ -390,6 +407,12 @@ private:
     /// each /ignore or /unignore. Kept as read: a message from a match never
     /// reaches a window.
     QStringList ignoreMasks_;
+
+    /// The scripting foundation: user-defined aliases (name → body) and simple
+    /// "on TEXT" handlers (match → body). Bodies are run through runScript,
+    /// which substitutes identifiers. Persisted in QSettings.
+    QHash<QString, QString> aliases_;
+    QList<QPair<QString, QString>> textEvents_;  ///< (wildcard match, body).
 };
 
 }  // namespace miracle::gui

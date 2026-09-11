@@ -148,6 +148,58 @@ bool globMatch(const QString& pattern, const QString& text) {
     return p == pattern.size();
 }
 
+/// Substitutes the handful of identifiers the scripting foundation knows into
+/// a body: $me, $nick, $chan/$target, $1..$9 (a positional argument), and
+/// $N- (that argument and everything after it). A leading '$$' is treated as
+/// '$'. Anything else beginning with '$' is left untouched.
+QString expandScript(const QString& body, const QStringList& args, const QString& me,
+                     const QString& nick, const QString& target) {
+    QString out;
+    int i = 0;
+    while (i < body.size()) {
+        if (body[i] != QLatin1Char('$')) {
+            out += body[i++];
+            continue;
+        }
+        int j = i + 1;
+        if (j < body.size() && body[j] == QLatin1Char('$')) {
+            ++j;  // $$ — the "required" marker; treated the same here
+        }
+        if (j < body.size() && body[j].isDigit()) {
+            const int start = j;
+            while (j < body.size() && body[j].isDigit()) {
+                ++j;
+            }
+            const int index = body.mid(start, j - start).toInt();
+            const bool range = j < body.size() && body[j] == QLatin1Char('-');
+            if (range) {
+                ++j;
+                out += QStringList(args.mid(index - 1)).join(QLatin1Char(' '));
+            } else {
+                out += (index >= 1 && index <= args.size()) ? args.at(index - 1) : QString();
+            }
+            i = j;
+            continue;
+        }
+        const int start = j;
+        while (j < body.size() && body[j].isLetterOrNumber()) {
+            ++j;
+        }
+        const QString id = body.mid(start, j - start).toLower();
+        if (id == QLatin1String("me")) {
+            out += me;
+        } else if (id == QLatin1String("nick")) {
+            out += nick;
+        } else if (id == QLatin1String("chan") || id == QLatin1String("target")) {
+            out += target;
+        } else {
+            out += body.mid(i, j - i);  // unknown identifier: leave it as written
+        }
+        i = j;
+    }
+    return out;
+}
+
 /// Normalises what a person typed to /ignore into a full mask: a bare nick
 /// becomes "nick!*@*", so /ignore fred silences fred from any host.
 QString normalizeMask(const QString& raw) {
@@ -317,6 +369,19 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
 
     // The ignore list, matched against every incoming message.
     ignoreMasks_ = settings.value(QStringLiteral("ignore/masks")).toStringList();
+
+    // Scripting: aliases and on-TEXT handlers defined in earlier runs.
+    settings.beginGroup(QStringLiteral("aliases"));
+    for (const QString& key : settings.childKeys()) {
+        aliases_.insert(key, settings.value(key).toString());
+    }
+    settings.endGroup();
+    for (const QString& entry : settings.value(QStringLiteral("scripts/onText")).toStringList()) {
+        const int sep = entry.indexOf(QLatin1Char('\x1f'));
+        if (sep > 0) {
+            textEvents_.append({entry.left(sep), entry.mid(sep + 1)});
+        }
+    }
 
     // The last server we connected to, if there is one, so Connect can go
     // straight there.
@@ -1003,6 +1068,13 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
                 appendTo(server, qs(e.channel), e.action ? LineKind::Action : LineKind::Message,
                      qs(e.from.nick), qs(e.text), prefixes);
+                if (!textEvents_.isEmpty() && !e.action) {
+                    // Scripts triggered here act on this message's network.
+                    ServerConnection* previous = active_;
+                    active_ = server;
+                    fireTextEvents(qs(e.channel), qs(e.from.nick), qs(e.text));
+                    active_ = previous;
+                }
 
             } else if constexpr (std::is_same_v<T, PrivateMessage>) {
                 if (isIgnored(e.from)) {
@@ -1016,6 +1088,12 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     openWindow(server, from, WindowKind::Query);
                 }
                 appendTo(server, from, e.action ? LineKind::Action : LineKind::Message, from, qs(e.text));
+                if (!textEvents_.isEmpty() && !e.action) {
+                    ServerConnection* previous = active_;
+                    active_ = server;
+                    fireTextEvents(from, from, qs(e.text));
+                    active_ = previous;
+                }
 
             } else if constexpr (std::is_same_v<T, NoticeMessage>) {
                 if (isIgnored(e.from)) {
@@ -1291,6 +1369,12 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
          &MainWindow::cmdUnignore},
         {"dcc", "/dcc send <nick> [file]", "send a file directly to someone",
          &MainWindow::cmdDcc},
+        {"alias", "/alias <name> <commands>", "define a command; $1, $2-, $me, $nick, $chan",
+         &MainWindow::cmdAlias},
+        {"unalias", "/unalias <name>", "remove an alias", &MainWindow::cmdUnalias},
+        {"on", "/on TEXT <match> <command>", "run a command when a message matches",
+         &MainWindow::cmdOn},
+        {"scripts", "/scripts", "list aliases and event handlers", &MainWindow::cmdScripts},
         {"help", "/help [command]", "list the commands, or explain one",
          &MainWindow::cmdHelp},
         {"raw quote", "/raw <line>", "send a protocol line as typed", &MainWindow::cmdRaw},
@@ -1318,6 +1402,9 @@ std::pair<QString, QString> firstWord(const QString& text) {
 }  // namespace
 
 void MainWindow::runCommand(const QString& target, const QString& name, const QString& rest) {
+    // A user-defined alias shadows nothing built in: the table is tried first,
+    // so /msg cannot be redefined, and only an otherwise-unknown name falls
+    // through to an alias.
     for (const CommandSpec& spec : commandTable()) {
         for (const QString& alias :
              QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
@@ -1326,6 +1413,9 @@ void MainWindow::runCommand(const QString& target, const QString& name, const QS
                 return;
             }
         }
+    }
+    if (runAlias(target, name, rest, 0)) {
+        return;
     }
     appendTo(target, LineKind::Error, QString(), tr("Unknown command: /%1").arg(name));
 }
@@ -1771,6 +1861,161 @@ void MainWindow::cmdIgnore(const QString& target, const QString& rest) {
         QSettings().setValue(QStringLiteral("ignore/masks"), ignoreMasks_);
     }
     appendTo(target, LineKind::Server, QString(), tr("Now ignoring %1.").arg(mask));
+}
+
+// --- scripting foundation --------------------------------------------------
+
+bool MainWindow::runAlias(const QString& target, const QString& name, const QString& rest,
+                          int depth) {
+    const auto it = aliases_.constFind(name.toLower());
+    if (it == aliases_.constEnd()) {
+        return false;
+    }
+    if (depth > 16) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("Alias /%1 is too deeply nested — stopping.").arg(name));
+        return true;
+    }
+    runScript(target, it.value(), rest.split(QLatin1Char(' '), Qt::SkipEmptyParts), QString(),
+              depth + 1);
+    return true;
+}
+
+void MainWindow::runScript(const QString& target, const QString& body, const QStringList& args,
+                           const QString& nick, int depth) {
+    const QString me = qs(active_->session().network().myNick());
+    const QString expanded = expandScript(body, args, me, nick, target);
+
+    // A script is a run of commands: newlines and " | " both separate them.
+    QStringList commands;
+    for (const QString& line : expanded.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        commands += line.split(QStringLiteral(" | "), Qt::SkipEmptyParts);
+    }
+
+    for (const QString& raw : commands) {
+        const QString command = raw.trimmed();
+        if (command.isEmpty()) {
+            continue;
+        }
+        if (!command.startsWith(QLatin1Char('/'))) {
+            // Plain text is said to the window the script ran in.
+            if (!target.isEmpty()) {
+                active_->session().privmsg(target.toStdString(), command.toStdString());
+                appendTo(target, LineKind::OwnMessage, me, command);
+            }
+            continue;
+        }
+        const int space = command.indexOf(QLatin1Char(' '));
+        const QString cmdName = command.mid(1, space < 0 ? -1 : space - 1).toLower();
+        const QString cmdRest = space < 0 ? QString() : command.mid(space + 1);
+        // Built-in first, then a nested alias; the depth carries so a cycle
+        // cannot spin forever.
+        bool builtin = false;
+        for (const CommandSpec& spec : commandTable()) {
+            for (const QString& alias :
+                 QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                if (alias == cmdName) {
+                    (this->*spec.run)(target, cmdRest);
+                    builtin = true;
+                }
+            }
+        }
+        if (!builtin && !runAlias(target, cmdName, cmdRest, depth)) {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("Unknown command: /%1").arg(cmdName));
+        }
+    }
+}
+
+void MainWindow::fireTextEvents(const QString& target, const QString& nick, const QString& text) {
+    if (textEvents_.isEmpty()) {
+        return;
+    }
+    const QStringList words = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const auto& [match, body] : textEvents_) {
+        if (globMatch(match, text)) {
+            runScript(target, body, words, nick, 0);
+        }
+    }
+}
+
+void MainWindow::cmdAlias(const QString& target, const QString& rest) {
+    const auto [name, body] = firstWord(rest);
+    if (name.isEmpty()) {
+        // Bare /alias lists them.
+        if (aliases_.isEmpty()) {
+            appendTo(target, LineKind::Server, QString(), tr("No aliases defined."));
+            return;
+        }
+        appendTo(target, LineKind::Server, QString(), tr("Aliases:"));
+        for (auto it = aliases_.constBegin(); it != aliases_.constEnd(); ++it) {
+            appendTo(target, LineKind::Server, QString(),
+                     QStringLiteral("  /%1 = %2").arg(it.key(), it.value()));
+        }
+        return;
+    }
+    const QString key = name.toLower();
+    if (body.isEmpty()) {
+        usageError(target, QStringLiteral("alias"));
+        return;
+    }
+    aliases_.insert(key, body);
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("aliases"));
+    settings.setValue(key, body);
+    settings.endGroup();
+    appendTo(target, LineKind::Server, QString(), tr("Alias /%1 defined.").arg(key));
+}
+
+void MainWindow::cmdUnalias(const QString& target, const QString& rest) {
+    const QString key = rest.trimmed().toLower();
+    if (key.isEmpty()) {
+        usageError(target, QStringLiteral("unalias"));
+        return;
+    }
+    if (aliases_.remove(key) > 0) {
+        QSettings settings;
+        settings.beginGroup(QStringLiteral("aliases"));
+        settings.remove(key);
+        settings.endGroup();
+        appendTo(target, LineKind::Server, QString(), tr("Alias /%1 removed.").arg(key));
+    } else {
+        appendTo(target, LineKind::Error, QString(), tr("No such alias: /%1").arg(key));
+    }
+}
+
+void MainWindow::cmdOn(const QString& target, const QString& rest) {
+    // /on TEXT <match> <command>  — a small slice of mIRC's event model.
+    const auto [event, remainder] = firstWord(rest);
+    if (event.compare(QStringLiteral("text"), Qt::CaseInsensitive) != 0) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("Only \"on TEXT <match> <command>\" is supported so far."));
+        return;
+    }
+    const auto [match, body] = firstWord(remainder);
+    if (match.isEmpty() || body.isEmpty()) {
+        usageError(target, QStringLiteral("on"));
+        return;
+    }
+    textEvents_.append({match, body});
+    QSettings settings;
+    QStringList stored = settings.value(QStringLiteral("scripts/onText")).toStringList();
+    stored.append(match + QLatin1Char('\x1f') + body);  // unit separator, safe in neither field
+    settings.setValue(QStringLiteral("scripts/onText"), stored);
+    appendTo(target, LineKind::Server, QString(),
+             tr("on TEXT %1 added.").arg(match));
+}
+
+void MainWindow::cmdScripts(const QString& target, const QString& rest) {
+    Q_UNUSED(rest);
+    appendTo(target, LineKind::Server, QString(),
+             tr("%1 alias(es), %2 on-TEXT handler(s). /alias lists aliases.")
+                 .arg(aliases_.size())
+                 .arg(textEvents_.size()));
+    for (const auto& [match, body] : textEvents_) {
+        appendTo(target, LineKind::Server, QString(),
+                 QStringLiteral("  on TEXT %1 : %2").arg(match, body));
+    }
 }
 
 void MainWindow::cmdDcc(const QString& target, const QString& rest) {

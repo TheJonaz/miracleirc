@@ -3,6 +3,7 @@
 #include "miracle/gui/chatwindow.h"
 
 #include <QLabel>
+#include <QShortcut>
 #include <QSplitter>
 #include <QVBoxLayout>
 
@@ -42,11 +43,24 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
         connect(nickList_, &NickListView::queryRequested, this, &ChatWindow::queryRequested);
         connect(nickList_, &NickListView::whoisRequested, this, &ChatWindow::whoisRequested);
         connect(nickList_, &NickListView::nickActivated, this, &ChatWindow::queryRequested);
+        connect(nickList_, &NickListView::commandRequested, this,
+                [this](const QString& name, const QString& rest) {
+                    emit nickCommand(target_, name, rest);
+                });
     } else {
         layout->addWidget(chatView_, 1);
     }
 
     layout->addWidget(input_);
+
+    // Find in the scrollback, bound at the window so it works while the edit
+    // box has focus (which it almost always does).
+    auto* find = new QShortcut(QKeySequence::Find, this);
+    find->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(find, &QShortcut::activated, this, [this]() { chatView_->promptFind(); });
+    auto* findNext = new QShortcut(QKeySequence::FindNext, this);
+    findNext->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(findNext, &QShortcut::activated, this, [this]() { chatView_->findAgain(); });
 
     connect(input_, &InputBox::submitted, this, [this](const QString& text) {
         emit inputSubmitted(target_, text);

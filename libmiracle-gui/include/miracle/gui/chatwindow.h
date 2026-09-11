@@ -63,6 +63,11 @@ signals:
     void linkActivated(const QString& url);
     void queryRequested(const QString& nick);
     void whoisRequested(const QString& nick);
+
+    /// A member-list command carrying this window's channel as its target, so
+    /// the main window can run it through the command table unchanged.
+    void nickCommand(const QString& target, const QString& name, const QString& rest);
+
     void activityChanged();
 
 private:

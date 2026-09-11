@@ -110,6 +110,39 @@ void NickListView::contextMenuEvent(QContextMenuEvent* event) {
     connect(menu.addAction(tr("&Whois")), &QAction::triggered, this,
             [this, nick]() { emit whoisRequested(nick); });
 
+    // Everything below is a slash command run against this list's channel. The
+    // command table already knows how; the window supplies the channel.
+    const auto command = [this, &menu](const QString& label, const QString& name,
+                                       const QString& rest) {
+        connect(menu.addAction(label), &QAction::triggered, this,
+                [this, name, rest]() { emit commandRequested(name, rest); });
+    };
+
+    QMenu* ops = menu.addMenu(tr("Op/Voice"));
+    const auto opCommand = [this, ops, nick](const QString& label, const QString& name) {
+        connect(ops->addAction(label), &QAction::triggered, this,
+                [this, name, nick]() { emit commandRequested(name, nick); });
+    };
+    opCommand(tr("Give &op"), QStringLiteral("op"));
+    opCommand(tr("Take op"), QStringLiteral("deop"));
+    opCommand(tr("Give &voice"), QStringLiteral("voice"));
+    opCommand(tr("Take voice"), QStringLiteral("devoice"));
+
+    QMenu* ctcp = menu.addMenu(tr("CTCP"));
+    const auto ctcpCommand = [this, ctcp, nick](const QString& label, const QString& request) {
+        connect(ctcp->addAction(label), &QAction::triggered, this,
+                [this, nick, request]() {
+                    emit commandRequested(QStringLiteral("ctcp"), nick + QLatin1Char(' ') + request);
+                });
+    };
+    ctcpCommand(tr("Version"), QStringLiteral("VERSION"));
+    ctcpCommand(tr("Time"), QStringLiteral("TIME"));
+    ctcpCommand(tr("Ping"), QStringLiteral("PING"));
+
+    menu.addSeparator();
+    command(tr("&Kick"), QStringLiteral("kick"), nick);
+    command(tr("&Ignore"), QStringLiteral("ignore"), nick);
+
     menu.exec(event->globalPos());
 }
 

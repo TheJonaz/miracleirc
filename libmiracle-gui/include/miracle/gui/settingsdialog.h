@@ -50,6 +50,7 @@ private:
     [[nodiscard]] QWidget* buildIdentPage();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);
+    [[nodiscard]] QWidget* buildGeneralPage();
 
     /// Cancel undoes a live theme change; OK keeps it.
     void cancel();

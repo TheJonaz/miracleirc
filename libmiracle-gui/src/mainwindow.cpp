@@ -29,6 +29,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSystemTrayIcon>
 #include <QIcon>
 #include <QMenu>
 #include <QNetworkAccessManager>
@@ -112,6 +115,46 @@ QString qs(const std::string& text) {
     return QString::fromStdString(text);
 }
 
+/// Case-insensitive glob match with '*' (any run) and '?' (one character), the
+/// shape of an IRC ignore mask. Iterative with a backtrack point, so a pattern
+/// of many stars cannot blow the stack.
+bool globMatch(const QString& pattern, const QString& text) {
+    int p = 0;
+    int t = 0;
+    int star = -1;
+    int mark = 0;
+    while (t < text.size()) {
+        if (p < pattern.size() &&
+            (pattern[p] == QLatin1Char('?') ||
+             pattern[p].toLower() == text[t].toLower())) {
+            ++p;
+            ++t;
+        } else if (p < pattern.size() && pattern[p] == QLatin1Char('*')) {
+            star = p++;
+            mark = t;
+        } else if (star != -1) {
+            p = star + 1;
+            t = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == QLatin1Char('*')) {
+        ++p;
+    }
+    return p == pattern.size();
+}
+
+/// Normalises what a person typed to /ignore into a full mask: a bare nick
+/// becomes "nick!*@*", so /ignore fred silences fred from any host.
+QString normalizeMask(const QString& raw) {
+    QString mask = raw.trimmed();
+    if (!mask.contains(QLatin1Char('!')) && !mask.contains(QLatin1Char('@'))) {
+        mask += QStringLiteral("!*@*");
+    }
+    return mask;
+}
+
 /// The toolbar icon of a given name, built from the two embedded sizes.
 ///
 /// The artwork is drawn as SVG under resources/icons, but what ships is PNG
@@ -193,6 +236,21 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     buildToolBar();
     buildStatusBar();
 
+    // A tray icon, only where the system has a tray to hold it, purely as the
+    // surface for mention and private-message notifications. Clicking it
+    // brings the window forward.
+    if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        tray_ = new QSystemTrayIcon(windowIcon(), this);
+        tray_->setToolTip(kDisplayName);
+        connect(tray_, &QSystemTrayIcon::activated, this,
+                [this](QSystemTrayIcon::ActivationReason) {
+                    showNormal();
+                    raise();
+                    QMainWindow::activateWindow();
+                });
+        tray_->show();
+    }
+
     // An ordinary subscriber, at the default priority: ahead of the transport
     // so that the interface never sees something the transport has already
     // acted on, and behind where scripts will sit.
@@ -240,6 +298,9 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
         trustedCertificates_.insert(cert);
     }
 
+    // The ignore list, matched against every incoming message.
+    ignoreMasks_ = settings.value(QStringLiteral("ignore/masks")).toStringList();
+
     // The last server we connected to, if there is one, so Connect can go
     // straight there.
     if (settings.contains(QStringLiteral("server/host"))) {
@@ -272,6 +333,26 @@ void MainWindow::registerServer(ServerConnection* server) {
                const QSslCertificate& certificate) {
             return confirmCertificate(host, errors, certificate);
         });
+}
+
+void MainWindow::scheduleReconnect(ServerConnection* server) {
+    if (server->userQuit || server->host.isEmpty()) {
+        return;  // the drop was wanted, or there is nowhere to dial back
+    }
+    // 5s, 10s, 20s, 40s... capped at five minutes, so a server that stays down
+    // is retried rarely rather than in a tight loop.
+    const int attempt = server->reconnectAttempts++;
+    const int delayMs = std::min(300, 5 << std::min(attempt, 6)) * 1000;
+    appendTo(server, kStatusKey, LineKind::Server, QString(),
+             tr("Reconnecting in %1s...").arg(delayMs / 1000));
+    QTimer::singleShot(delayMs, this, [this, server]() {
+        // Guard against the user having reconnected or quit in the meantime.
+        if (server->userQuit || server->connection().isConnected()) {
+            return;
+        }
+        appendTo(server, kStatusKey, LineKind::Server, QString(), tr("Reconnecting..."));
+        server->connection().connectToServer(server->host, server->port, server->tls);
+    });
 }
 
 ServerConnection* MainWindow::addServer(SessionConfig config, const QString& displayName) {
@@ -318,8 +399,9 @@ void MainWindow::buildMenus() {
             [this]() { showConnectDialog(); });
     connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this, [this]() {
         // Drops the active network's link — a user-initiated quit, so its
-        // windows stay open. This is the toolbar Connect button's old job,
-        // now that that button only ever opens the dialog.
+        // windows stay open and it does not auto-reconnect. This is the toolbar
+        // Connect button's old job, now that that button only opens the dialog.
+        active_->userQuit = true;
         active_->session().quit(defaultQuitMessage());
         active_->connection().disconnectFromServer();
     });
@@ -627,6 +709,13 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
     connect(window, &ChatWindow::whoisRequested, this, [this, window](const QString& nick) {
         runWhois(window->target(), nick);
     });
+    connect(window, &ChatWindow::nickCommand, this,
+            [this, server](const QString& chan, const QString& name, const QString& rest) {
+                // The member list acts on the window's own network, so the
+                // command is routed there rather than to whichever is active.
+                active_ = server;
+                runCommand(chan, name, rest);
+            });
 
     QMdiSubWindow* sub = mdi_->addSubWindow(window);
     sub->setWindowTitle(kind == WindowKind::Status ? tr("Status") : target);
@@ -715,13 +804,29 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     line.source = source;
     line.prefixes = prefixes;
     line.body = formatted(text);
+    const QDateTime when = line.timestamp;
     window->appendLine(std::move(line));
 
+    logLine(server, target, when, kind, source, text);
+
+    const bool mention =
+        kind == LineKind::Message &&
+        text.contains(qs(server->session().network().myNick()), Qt::CaseInsensitive);
     if (window != activeWindow()) {
-        const bool mention =
-            kind == LineKind::Message &&
-            text.contains(qs(server->session().network().myNick()), Qt::CaseInsensitive);
         window->setUnread(true, mention);
+    }
+
+    // A desktop notification when something worth looking up from another
+    // window — or another application — has arrived: a mention, or any line in
+    // a private query. Silent when the window is the one already in front and
+    // the app has focus.
+    const bool isQuery = window->kind() == WindowKind::Query && kind == LineKind::Message;
+    const bool unseen = window != activeWindow() || !isActiveWindow();
+    if ((mention || isQuery) && unseen && !source.isEmpty()) {
+        const QString where = target.isEmpty() ? window->target() : target;
+        notify(isQuery ? tr("%1 (private)").arg(source)
+                       : tr("%1 in %2").arg(source, where),
+               text);
     }
 }
 void MainWindow::appendTo(const QString& target, LineKind kind, const QString& source,
@@ -747,6 +852,59 @@ void MainWindow::refreshUsers(ServerConnection* server, const QString& channel) 
     }
 }
 void MainWindow::refreshUsers(const QString& channel) { refreshUsers(active_, channel); }
+
+void MainWindow::notify(const QString& title, const QString& body) {
+    QSettings settings;
+    if (!settings.value(QStringLiteral("notify/enabled"), true).toBool()) {
+        return;
+    }
+    if (settings.value(QStringLiteral("notify/beep"), true).toBool()) {
+        QApplication::beep();
+    }
+    if (tray_ != nullptr && QSystemTrayIcon::supportsMessages()) {
+        // The body is the display text; strip colour codes so the popup is
+        // clean. 4s is long enough to read a line, short enough not to linger.
+        tray_->showMessage(title, qs(formatted(body).text), QSystemTrayIcon::Information, 4000);
+    }
+}
+
+void MainWindow::logLine(ServerConnection* server, const QString& target, const QDateTime& when,
+                         LineKind kind, const QString& source, const QString& text) {
+    if (!QSettings().value(QStringLiteral("logging/enabled"), false).toBool()) {
+        return;
+    }
+
+    // Logs sit beside the config, under logs/<network>/<window>.log. A file
+    // name cannot carry a path separator or the other characters a target
+    // might (a query nick is safe, but a channel is "#name"), so they are
+    // folded to underscores.
+    const auto sanitise = [](QString name) {
+        if (name.isEmpty()) {
+            return QStringLiteral("status");
+        }
+        return name.replace(QRegularExpression(QStringLiteral("[^\\w.#+-]")), QStringLiteral("_"));
+    };
+    // The dialled host, which is stable for the whole connection, rather than
+    // the display name, which starts as the host and becomes the network name
+    // once known — using that would split one network's log across two folders.
+    const QString network = server->host.isEmpty() ? server->displayName : server->host;
+    const QDir base(QFileInfo(QSettings().fileName()).absolutePath());
+    const QString dir = base.filePath(QStringLiteral("logs/%1").arg(sanitise(network)));
+    QDir().mkpath(dir);
+
+    QFile file(QDir(dir).filePath(sanitise(target) + QStringLiteral(".log")));
+    if (!file.open(QIODevice::Append | QIODevice::Text)) {
+        return;  // logging is best-effort; a failure never interrupts the chat
+    }
+    QString line = when.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss "));
+    const bool speech = kind == LineKind::Message || kind == LineKind::OwnMessage;
+    if (!source.isEmpty()) {
+        line += speech ? QStringLiteral("<%1> ").arg(source) : QStringLiteral("%1 ").arg(source);
+    }
+    line += qs(formatted(text).text);  // colour codes stripped
+    line += QLatin1Char('\n');
+    file.write(line.toUtf8());
+}
 
 // --- events ---------------------------------------------------------------
 
@@ -782,6 +940,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     server->session().join(channel.toStdString());
                 }
                 server->pendingJoins.clear();
+                server->reconnectAttempts = 0;  // a clean registration resets the backoff
                 updateStatusBar();
                 refreshTree();
 
@@ -790,8 +949,14 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                      tr("Disconnected: %1").arg(qs(e.reason)));
                 updateStatusBar();
                 refreshTree();
+                // An unexpected drop dials back on its own; a wanted one stays
+                // down (scheduleReconnect checks server->userQuit).
+                scheduleReconnect(server);
 
             } else if constexpr (std::is_same_v<T, ChannelMessage>) {
+                if (isIgnored(e.from)) {
+                    return;
+                }
                 QString prefixes;
                 if (const Channel* channel = server->session().network().channel(e.channel)) {
                     if (const User* user =
@@ -807,6 +972,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                      qs(e.from.nick), qs(e.text), prefixes);
 
             } else if constexpr (std::is_same_v<T, PrivateMessage>) {
+                if (isIgnored(e.from)) {
+                    return;
+                }
                 // A private message with no window yet opens one — that is
                 // what a query is, and burying it in the status window loses
                 // conversations.
@@ -817,6 +985,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 appendTo(server, from, e.action ? LineKind::Action : LineKind::Message, from, qs(e.text));
 
             } else if constexpr (std::is_same_v<T, NoticeMessage>) {
+                if (isIgnored(e.from)) {
+                    return;
+                }
                 const QString target =
                     server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey;
                 appendTo(server, target, LineKind::Notice, qs(e.from.nick), qs(e.text));
@@ -1046,6 +1217,10 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
          &MainWindow::cmdServer},
         {"clear", "/clear", "empty this window's scrollback", &MainWindow::cmdClear},
         {"close", "/close", "close this window", &MainWindow::cmdClose},
+        {"ignore", "/ignore [nick|mask]", "hide someone, or list who is hidden",
+         &MainWindow::cmdIgnore},
+        {"unignore", "/unignore <nick|mask>", "stop ignoring someone",
+         &MainWindow::cmdUnignore},
         {"help", "/help [command]", "list the commands, or explain one",
          &MainWindow::cmdHelp},
         {"raw quote", "/raw <line>", "send a protocol line as typed", &MainWindow::cmdRaw},
@@ -1494,6 +1669,54 @@ void MainWindow::cmdClose(const QString& target, const QString& rest) {
     closeWindow(target);
 }
 
+bool MainWindow::isIgnored(const Prefix& from) const {
+    if (ignoreMasks_.isEmpty()) {
+        return false;
+    }
+    const QString who = qs(from.str());  // nick!user@host
+    for (const QString& mask : ignoreMasks_) {
+        if (globMatch(mask, who)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::cmdIgnore(const QString& target, const QString& rest) {
+    if (rest.trimmed().isEmpty()) {
+        // Bare /ignore lists what is on it.
+        if (ignoreMasks_.isEmpty()) {
+            appendTo(target, LineKind::Server, QString(), tr("Ignore list is empty."));
+            return;
+        }
+        appendTo(target, LineKind::Server, QString(), tr("Ignoring:"));
+        for (const QString& mask : ignoreMasks_) {
+            appendTo(target, LineKind::Server, QString(), QStringLiteral("  %1").arg(mask));
+        }
+        return;
+    }
+    const QString mask = normalizeMask(rest);
+    if (!ignoreMasks_.contains(mask)) {
+        ignoreMasks_.append(mask);
+        QSettings().setValue(QStringLiteral("ignore/masks"), ignoreMasks_);
+    }
+    appendTo(target, LineKind::Server, QString(), tr("Now ignoring %1.").arg(mask));
+}
+
+void MainWindow::cmdUnignore(const QString& target, const QString& rest) {
+    const QString mask = normalizeMask(rest);
+    if (rest.trimmed().isEmpty()) {
+        usageError(target, QStringLiteral("unignore"));
+        return;
+    }
+    if (ignoreMasks_.removeAll(mask) > 0) {
+        QSettings().setValue(QStringLiteral("ignore/masks"), ignoreMasks_);
+        appendTo(target, LineKind::Server, QString(), tr("No longer ignoring %1.").arg(mask));
+    } else {
+        appendTo(target, LineKind::Error, QString(), tr("%1 is not on the ignore list.").arg(mask));
+    }
+}
+
 void MainWindow::cmdServer(const QString& target, const QString& rest) {
     runConnectCommand(target, rest);
 }
@@ -1519,6 +1742,7 @@ void MainWindow::cmdDisconnect(const QString& target, const QString& rest) {
         appendTo(target, LineKind::Error, QString(), tr("Not connected."));
         return;
     }
+    active_->userQuit = true;  // a wanted drop: do not auto-reconnect
     active_->connection().disconnectFromServer();
 }
 
@@ -1529,6 +1753,7 @@ void MainWindow::cmdQuit(const QString& target, const QString& rest) {
     // its connections, not only the one it was typed on.
     const std::string reason = rest.isEmpty() ? defaultQuitMessage() : rest.toStdString();
     for (const auto& server : servers_) {
+        server->userQuit = true;  // quitting: no network should dial back
         if (server->connection().isConnected()) {
             server->session().quit(reason);
         }
@@ -2059,6 +2284,8 @@ void MainWindow::connectToServer(const QString& host, std::uint16_t port, bool u
     active_->host = host;
     active_->port = port;
     active_->tls = useTls;
+    active_->userQuit = false;         // a fresh connect re-arms auto-reconnect
+    active_->reconnectAttempts = 0;
 
     // Remembered across runs: the next launch's Connect goes straight here
     // without asking again. Only host, port and TLS — never the "trust an
@@ -2522,6 +2749,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // client should say goodbye on all of them.
     const std::string reason = defaultQuitMessage();
     for (const auto& server : servers_) {
+        server->userQuit = true;  // closing: a pending reconnect must not fire
         if (server->connection().isConnected()) {
             if (!quitting_) {
                 server->session().quit(reason);

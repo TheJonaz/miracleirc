@@ -32,6 +32,7 @@ class QSslError;
 class QAction;
 class QToolButton;
 class QIcon;
+class QSystemTrayIcon;
 
 namespace miracle::net {
 class Connection;
@@ -117,6 +118,11 @@ private:
     /// its real network name. It does not connect — the caller does that.
     ServerConnection* addServer(SessionConfig config, const QString& displayName);
 
+    /// Dials `server` again after a backoff, unless the drop was asked for.
+    /// Called on an unexpected Disconnected; the delay grows with each failed
+    /// attempt and is capped, so a server that is down does not get hammered.
+    void scheduleReconnect(ServerConnection* server);
+
     /// Writes out the networks currently connected — where each dialled and
     /// which channels it is on — so restoreOpenNetworks can dial them again.
     /// Called as the client closes.
@@ -201,6 +207,12 @@ private:
     void cmdQuery(const QString& target, const QString& rest);
     void cmdClear(const QString& target, const QString& rest);
     void cmdClose(const QString& target, const QString& rest);
+    void cmdIgnore(const QString& target, const QString& rest);
+    void cmdUnignore(const QString& target, const QString& rest);
+
+    /// True when a message from `from` should be suppressed, i.e. its
+    /// nick!user@host matches a mask on the ignore list.
+    [[nodiscard]] bool isIgnored(const Prefix& from) const;
     void cmdServer(const QString& target, const QString& rest);
     void cmdHelp(const QString& target, const QString& rest);
     void cmdRaw(const QString& target, const QString& rest);
@@ -286,6 +298,17 @@ private:
 
     void refreshUsers(ServerConnection* server, const QString& channel);
     void refreshUsers(const QString& channel);
+
+    /// Raises a desktop notification (and, if enabled, a beep) for a mention or
+    /// a private message. A no-op when notifications are switched off or the
+    /// system has no tray to show them in.
+    void notify(const QString& title, const QString& body);
+
+    /// Appends one line to `target`'s log file for `server`, when logging is
+    /// switched on. The plain text is written — colour codes stripped — under
+    /// a per-network directory, one file per window.
+    void logLine(ServerConnection* server, const QString& target, const QDateTime& when,
+                 LineKind kind, const QString& source, const QString& text);
     void refreshTree();
     void updateStatusBar();
 
@@ -318,6 +341,8 @@ private:
     QAction* connectAction_ = nullptr;      ///< Connect ⇄ Disconnect, one button.
     QToolButton* favouritesButton_ = nullptr;
     ChannelListDialog* channelList_ = nullptr;  ///< The /list window; created on first use.
+
+    QSystemTrayIcon* tray_ = nullptr;  ///< For desktop notifications; null when unavailable.
 
     UpdateChecker* updateChecker_ = nullptr;
     QNetworkAccessManager* downloadNet_ = nullptr;
@@ -352,6 +377,12 @@ private:
     /// the same server should not ask twice, and the next run should not
     /// inherit a decision made about a certificate it has not seen.
     QSet<QString> trustedCertificates_;
+
+    /// Ignore masks (nick!user@host, wildcards allowed), matched against the
+    /// sender of every incoming message. Loaded at startup and persisted on
+    /// each /ignore or /unignore. Kept as read: a message from a match never
+    /// reaches a window.
+    QStringList ignoreMasks_;
 };
 
 }  // namespace miracle::gui

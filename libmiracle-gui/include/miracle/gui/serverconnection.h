@@ -50,6 +50,13 @@ public:
     std::uint16_t port = 6697;
     bool tls = true;
 
+    /// Reconnection state. `userQuit` is set when the drop was asked for — a
+    /// /disconnect, /quit, or the app closing — so the automatic reconnect
+    /// knows to stay down. `reconnectAttempts` grows the backoff and resets
+    /// once the network registers again.
+    bool userQuit = false;
+    int reconnectAttempts = 0;
+
     /// Channels to join once this network finishes registering. Per-network,
     /// because several networks can be registering at once on startup — a
     /// single shared list would let the first to register swallow them all.

@@ -34,6 +34,12 @@ signals:
     void queryRequested(const QString& nick);
     void whoisRequested(const QString& nick);
 
+    /// A context-menu action that maps to a slash command: `name` is the
+    /// command (op, kick, ignore...) and `rest` its arguments (the nick, and
+    /// more for CTCP). The window that owns this list adds the channel and
+    /// hands it to the command table, so the menu owns no protocol knowledge.
+    void commandRequested(const QString& name, const QString& rest);
+
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 

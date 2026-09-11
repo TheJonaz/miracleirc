@@ -59,6 +59,20 @@ public:
     void setTheme(Theme theme);
     [[nodiscard]] const Theme& theme() const noexcept { return theme_; }
 
+    /// Asks for a term and searches for it, newest match first. Bound to the
+    /// Find shortcut on the window so it works while the edit box has focus.
+    void promptFind();
+
+    /// Repeats the last search one match older, wrapping at the top.
+    void findAgain();
+
+    /// Searches the scrollback for `query`, newest match first and older on
+    /// each repeat, wrapping when it runs out. The match is selected and
+    /// scrolled into view. `fresh` restarts from the newest line (a new
+    /// search); otherwise it continues from the last match (find-again).
+    /// Returns whether anything matched.
+    bool findText(const QString& query, bool fresh);
+
     /// Lines kept before the oldest are discarded. See the note above about
     /// what growing this costs.
     void setScrollbackLimit(int lines);
@@ -147,6 +161,9 @@ private:
     Cursor selectionCursor_;
     bool selecting_ = false;
     QString hoveredLink_;
+
+    QString lastFindQuery_;   ///< The active search term, for find-again.
+    int findLine_ = -1;       ///< The line the next find-again continues from.
 };
 
 }  // namespace miracle::gui

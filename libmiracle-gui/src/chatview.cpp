@@ -5,7 +5,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -546,7 +548,75 @@ void ChatView::keyPressEvent(QKeyEvent* event) {
         selectAll();
         return;
     }
+    if (event->matches(QKeySequence::Find)) {
+        promptFind();
+        return;
+    }
+    if (event->matches(QKeySequence::FindNext) || event->matches(QKeySequence::FindPrevious)) {
+        findAgain();
+        return;
+    }
     QAbstractScrollArea::keyPressEvent(event);
+}
+
+void ChatView::promptFind() {
+    bool ok = false;
+    const QString query = QInputDialog::getText(this, tr("Find"), tr("Find in buffer:"),
+                                                QLineEdit::Normal, lastFindQuery_, &ok);
+    if (ok && !query.isEmpty() && !findText(query, /*fresh=*/true)) {
+        QApplication::beep();  // nothing matched
+    }
+}
+
+void ChatView::findAgain() {
+    if (!lastFindQuery_.isEmpty() && !findText(lastFindQuery_, /*fresh=*/false)) {
+        QApplication::beep();
+    }
+}
+
+bool ChatView::findText(const QString& query, bool fresh) {
+    if (entries_.empty()) {
+        return false;
+    }
+    const int count = static_cast<int>(entries_.size());
+    if (fresh || query != lastFindQuery_) {
+        lastFindQuery_ = query;
+        findLine_ = count - 1;  // newest line
+    }
+    if (findLine_ < 0 || findLine_ >= count) {
+        findLine_ = count - 1;
+    }
+
+    // Walk older, wrapping once through the whole buffer so a find-again from
+    // the oldest match returns to the newest rather than giving up.
+    for (int step = 0; step < count; ++step) {
+        int index = findLine_ - step;
+        if (index < 0) {
+            index += count;  // wrap
+        }
+        const Entry& entry = entries_[static_cast<std::size_t>(index)];
+        const int at = entry.text.indexOf(query, 0, Qt::CaseInsensitive);
+        if (at < 0) {
+            continue;
+        }
+
+        // Select the match and scroll it into view (a third of the way down,
+        // so a little context above it shows too).
+        selectionAnchor_ = Cursor{index, at};
+        selectionCursor_ = Cursor{index, at + static_cast<int>(query.size())};
+
+        int y = kMarginTop;
+        for (int i = 0; i < index; ++i) {
+            y += measure(entries_[static_cast<std::size_t>(i)]);
+        }
+        const int target = std::max(0, y - viewport()->height() / 3);
+        verticalScrollBar()->setValue(std::min(target, verticalScrollBar()->maximum()));
+
+        findLine_ = index - 1;  // next find-again continues older
+        viewport()->update();
+        return true;
+    }
+    return false;
 }
 
 void ChatView::contextMenuEvent(QContextMenuEvent* event) {

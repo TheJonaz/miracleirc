@@ -2,6 +2,7 @@
 
 #include "miracle/gui/settingsdialog.h"
 
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDesktopServices>
@@ -15,6 +16,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QUrl>
@@ -29,9 +31,11 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
 
     // The pages, in a stack the category tree switches between.
     stack_ = new QStackedWidget(this);
+    QWidget* generalPage = buildGeneralPage();
     QWidget* themesPage = buildThemesPage(currentTheme);
     QWidget* colorsPage = buildColorsPage(themeColors);
     QWidget* identPage = buildIdentPage();
+    stack_->addWidget(generalPage);
     stack_->addWidget(themesPage);
     stack_->addWidget(colorsPage);
     stack_->addWidget(identPage);
@@ -43,6 +47,9 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     tree->setColumnCount(1);
     tree->setFixedWidth(150);
     tree->setRootIsDecorated(true);
+
+    auto* generalItem = new QTreeWidgetItem(tree, {tr("General")});
+    generalItem->setData(0, Qt::UserRole, stack_->indexOf(generalPage));
 
     auto* connectNode = new QTreeWidgetItem(tree, {tr("Connect")});
     auto* identItem = new QTreeWidgetItem(connectNode, {tr("Identd")});
@@ -219,6 +226,45 @@ void SettingsDialog::showThemeColors(const Theme& theme) {
             QStringLiteral("QPushButton { background-color: %1; border: 1px solid #888888; }")
                 .arg(colour.name()));
     }
+}
+
+QWidget* SettingsDialog::buildGeneralPage() {
+    auto* page = new QWidget(this);
+    QSettings settings;
+
+    // Each box writes its setting the moment it is toggled; the window reads
+    // these live, so there is nothing to apply on OK.
+    const auto boolBox = [&](const QString& label, const QString& key, bool fallback,
+                             const QString& tip) {
+        auto* box = new QCheckBox(label, page);
+        box->setChecked(settings.value(key, fallback).toBool());
+        box->setToolTip(tip);
+        connect(box, &QCheckBox::toggled, this, [key](bool on) {
+            QSettings().setValue(key, on);
+        });
+        return box;
+    };
+
+    auto* notifyGroup = new QGroupBox(tr("Notifications"), page);
+    auto* notifyLayout = new QVBoxLayout(notifyGroup);
+    notifyLayout->addWidget(boolBox(tr("Show a desktop notification on a mention or private message"),
+                                    QStringLiteral("notify/enabled"), true,
+                                    tr("Needs a system tray to show the notification.")));
+    notifyLayout->addWidget(boolBox(tr("Beep as well"), QStringLiteral("notify/beep"), true,
+                                    tr("Play the system alert sound.")));
+
+    auto* logGroup = new QGroupBox(tr("Logging"), page);
+    auto* logLayout = new QVBoxLayout(logGroup);
+    logLayout->addWidget(boolBox(tr("Log conversations to disk"),
+                                 QStringLiteral("logging/enabled"), false,
+                                 tr("Writes plain-text logs under a logs/ folder beside the "
+                                    "configuration, one file per window.")));
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(notifyGroup);
+    layout->addWidget(logGroup);
+    layout->addStretch();
+    return page;
 }
 
 QWidget* SettingsDialog::buildIdentPage() {

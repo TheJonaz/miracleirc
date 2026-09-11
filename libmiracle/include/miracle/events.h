@@ -71,6 +71,25 @@ struct NoticeMessage {
     std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
+/// A CTCP request other than ACTION — VERSION, PING, TIME, DCC and the rest.
+/// The session answers the ones it knows on its own; this is published so the
+/// interface can show that it happened, and so DCC can be handled above.
+struct CtcpRequest {
+    Prefix from;
+    std::string target;   ///< Channel or our own nick.
+    std::string command;  ///< Upper case: VERSION, PING, DCC...
+    std::string args;
+    std::string time;
+};
+
+/// A reply to a CTCP request we sent, arriving as a NOTICE.
+struct CtcpReply {
+    Prefix from;
+    std::string command;
+    std::string args;
+    std::string time;
+};
+
 struct Joined {
     Prefix who;
     std::string channel;
@@ -150,8 +169,8 @@ struct ServerError {
 };
 
 using Event = std::variant<Connecting, Connected, Registered, Disconnected, RawIn, RawOut,
-                           ChannelMessage, PrivateMessage, NoticeMessage, Joined, Parted,
-                           Kicked, Quit, NickChanged, TopicChanged, ModesChanged,
+                           ChannelMessage, PrivateMessage, NoticeMessage, CtcpRequest, CtcpReply,
+                           Joined, Parted, Kicked, Quit, NickChanged, TopicChanged, ModesChanged,
                            NamesComplete, Numeric, CapabilitiesChanged, ServerError>;
 
 /// A one-line rendering, for logs and the headless client.

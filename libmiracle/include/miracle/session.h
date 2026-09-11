@@ -17,6 +17,10 @@ struct SessionConfig {
     std::string realName = "MiracleIRC";
     std::string password;  ///< Server password, sent as PASS when set.
 
+    /// What a CTCP VERSION reply announces. The GUI sets it to the real
+    /// version string; a default keeps the headless client honest too.
+    std::string version = "MiracleIRC";
+
     /// SASL PLAIN credentials. When `saslAccount` is set the client negotiates
     /// the `sasl` capability and authenticates before registration completes —
     /// the modern way to identify to services and locked networks, and how a
@@ -135,6 +139,12 @@ private:
 
     void handlePrivmsg(const Message& message);
     void handleNotice(const Message& message);
+
+    /// Handles a CTCP request (a PRIVMSG wrapped in \001 that is not ACTION):
+    /// answers the ones it knows — VERSION, PING, TIME, CLIENTINFO — with a
+    /// NOTICE, and publishes the request so the interface and DCC can see it.
+    void handleCtcp(const Prefix& from, const std::string& target, std::string_view payload,
+                    const std::string& time);
 
     /// Applies a MODE parameter list to a channel, consuming arguments
     /// according to what the server announced in CHANMODES and PREFIX.

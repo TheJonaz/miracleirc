@@ -65,6 +65,11 @@ int main(int argc, char** argv) {
     config.nick = parser.value(nickOption).toStdString();
     config.user = config.nick;
     config.realName = "MiracleIRC";
+    // What a CTCP VERSION reply announces — the real version and the home page.
+    config.version = QStringLiteral("Miracle IRC %1 - https://miracle.thern.io")
+                         .arg(QString::fromUtf8(miracle::kVersionShort.data(),
+                                                static_cast<qsizetype>(miracle::kVersionShort.size())))
+                         .toStdString();
     config.alternativeNicks = {config.nick + "_", config.nick + "__"};
 
     // The window owns its networks — each a bus, a session that knows the

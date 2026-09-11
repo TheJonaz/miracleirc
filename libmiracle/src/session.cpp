@@ -3,6 +3,8 @@
 #include "miracle/session.h"
 
 #include <algorithm>
+#include <cctype>
+#include <ctime>
 
 #include "miracle/parser.h"
 
@@ -36,6 +38,31 @@ bool extractAction(std::string_view text, std::string& out) {
     }
     out = std::string(body.substr(kActionPrefix.size()));
     return true;
+}
+
+/// Unwraps a CTCP payload (\001TAG args\001), returning the inside, or an empty
+/// view when the text is not a CTCP at all.
+std::string_view unwrapCtcp(std::string_view text) {
+    if (text.size() < 2 || text.front() != kCtcpDelimiter) {
+        return {};
+    }
+    std::string_view body = text.substr(1);
+    if (!body.empty() && body.back() == kCtcpDelimiter) {
+        body.remove_suffix(1);
+    }
+    return body;
+}
+
+/// Splits a CTCP body into its upper-case tag and the rest.
+std::pair<std::string, std::string> splitCtcp(std::string_view body) {
+    const std::size_t space = body.find(' ');
+    std::string command(body.substr(0, space));
+    for (char& c : command) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    std::string args = space == std::string_view::npos ? std::string()
+                                                       : std::string(body.substr(space + 1));
+    return {command, args};
 }
 
 /// One entry of a NAMES reply, taken apart.
@@ -755,6 +782,14 @@ void Session::handlePrivmsg(const Message& message) {
 
     std::string actionText;
     const bool isAction = extractAction(text, actionText);
+    if (!isAction) {
+        // A CTCP that is not ACTION is a request, not chat: answered and shown
+        // as such rather than printed as a line of text.
+        if (const std::string_view payload = unwrapCtcp(text); !payload.empty()) {
+            handleCtcp(message.prefix, target, payload, serverTime(message));
+            return;
+        }
+    }
     const std::string body = isAction ? actionText : std::string(text);
 
     if (network_.isChannel(target)) {
@@ -764,8 +799,48 @@ void Session::handlePrivmsg(const Message& message) {
     }
 }
 
+void Session::handleCtcp(const Prefix& from, const std::string& target, std::string_view payload,
+                         const std::string& time) {
+    const auto [command, args] = splitCtcp(payload);
+
+    // Auto-answers, sent back as a NOTICE wrapped in \001, to the sender.
+    const auto reply = [&](const std::string& body) {
+        notice(from.nick, kCtcpDelimiter + body + kCtcpDelimiter);
+    };
+    if (command == "VERSION") {
+        reply("VERSION " + config_.version);
+    } else if (command == "PING") {
+        reply("PING " + args);  // echo the token straight back
+    } else if (command == "TIME") {
+        std::time_t now = std::time(nullptr);
+        char buffer[64];
+        std::tm tm{};
+#if defined(_WIN32)
+        localtime_s(&tm, &now);
+#else
+        localtime_r(&now, &tm);
+#endif
+        if (std::strftime(buffer, sizeof(buffer), "%a %b %d %H:%M:%S %Y", &tm) > 0) {
+            reply(std::string("TIME ") + buffer);
+        }
+    } else if (command == "CLIENTINFO") {
+        reply("CLIENTINFO ACTION CLIENTINFO PING TIME VERSION");
+    }
+    // DCC and everything else are not answered here; they are published for a
+    // layer above (the DCC manager, the interface) to deal with.
+
+    bus_.publish(ev::CtcpRequest{from, target, command, args, time});
+}
+
 void Session::handleNotice(const Message& message) {
     if (message.params.size() < 2) {
+        return;
+    }
+    // A CTCP reply arrives as a NOTICE wrapped in \001 — the answer to a
+    // request we sent — and is shown as a reply, not as a notice.
+    if (const std::string_view payload = unwrapCtcp(message.param(1)); !payload.empty()) {
+        const auto [command, args] = splitCtcp(payload);
+        bus_.publish(ev::CtcpReply{message.prefix, command, args, serverTime(message)});
         return;
     }
     bus_.publish(ev::NoticeMessage{message.prefix, std::string(message.param(0)),

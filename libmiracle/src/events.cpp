@@ -73,6 +73,12 @@ std::string describe(const Event& event) {
                     out += ' ' + name;
                 }
                 return out;
+            } else if constexpr (std::is_same_v<T, CtcpRequest>) {
+                return "[ctcp] " + source(e.from) + " " + e.command +
+                       (e.args.empty() ? "" : " " + e.args);
+            } else if constexpr (std::is_same_v<T, CtcpReply>) {
+                return "[ctcp reply] " + source(e.from) + " " + e.command +
+                       (e.args.empty() ? "" : " " + e.args);
             } else if constexpr (std::is_same_v<T, ServerError>) {
                 return "server error: " + e.text;
             } else {

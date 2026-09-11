@@ -1009,6 +1009,33 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey;
                 appendTo(server, target, LineKind::Notice, qs(e.from.nick), qs(e.text));
 
+            } else if constexpr (std::is_same_v<T, CtcpRequest>) {
+                if (isIgnored(e.from)) {
+                    return;
+                }
+                // The session has already answered the ones it knows; this is
+                // the record that it happened. A channel CTCP shows in the
+                // channel, a private one in the status window.
+                const QString where =
+                    server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey;
+                const QString args = qs(e.args);
+                appendTo(server, where, LineKind::Server, QString(),
+                         tr("[ctcp] %1 requested %2%3")
+                             .arg(qs(e.from.nick), qs(e.command),
+                                  args.isEmpty() ? QString() : QLatin1Char(' ') + args));
+
+            } else if constexpr (std::is_same_v<T, CtcpReply>) {
+                if (isIgnored(e.from)) {
+                    return;
+                }
+                // The reply to a request we sent — shown where a query with
+                // that person is open, otherwise in the status window.
+                const QString where =
+                    findWindow(server, qs(e.from.nick)) != nullptr ? qs(e.from.nick) : kStatusKey;
+                appendTo(server, where, LineKind::Server, QString(),
+                         tr("[ctcp] %1 replied: %2 %3")
+                             .arg(qs(e.from.nick), qs(e.command), qs(e.args)));
+
             } else if constexpr (std::is_same_v<T, Joined>) {
                 if (e.self) {
                     // Our own arrival: a datestamp is more use than our own

@@ -598,17 +598,44 @@ TEST(ctcp_action_is_unwrapped) {
     }
 }
 
-TEST(other_ctcp_payloads_are_left_wrapped_for_now) {
+TEST(ctcp_version_is_a_request_and_is_answered) {
     Harness h;
     h.registerNow();
+    h.sent.clear();
     h.feed(":alice!~a@host PRIVMSG miracle :\001VERSION\001");
 
-    const auto* message = h.firstOf<miracle::ev::PrivateMessage>();
-    CHECK(message != nullptr);
-    if (message != nullptr) {
-        CHECK(!message->action);
-        CHECK_EQ(message->text, "\001VERSION\001");
+    // It is a CTCP request, not a private message.
+    const auto* request = h.firstOf<miracle::ev::CtcpRequest>();
+    CHECK(request != nullptr);
+    if (request != nullptr) {
+        CHECK_EQ(request->command, "VERSION");
     }
+    CHECK_EQ(h.countOf<miracle::ev::PrivateMessage>(), std::size_t{0});
+
+    // And it is answered with a NOTICE back to the sender.
+    CHECK_EQ(h.sent, Params{std::string("NOTICE alice :\001VERSION MiracleIRC\001")});
+}
+
+TEST(ctcp_ping_echoes_the_token) {
+    Harness h;
+    h.registerNow();
+    h.sent.clear();
+    h.feed(":alice!~a@host PRIVMSG miracle :\001PING 1234567890\001");
+    CHECK_EQ(h.sent, Params{std::string("NOTICE alice :\001PING 1234567890\001")});
+}
+
+TEST(ctcp_reply_is_its_own_event) {
+    Harness h;
+    h.registerNow();
+    h.feed(":bob!~b@host NOTICE miracle :\001VERSION SomeClient 1.0\001");
+
+    const auto* reply = h.firstOf<miracle::ev::CtcpReply>();
+    CHECK(reply != nullptr);
+    if (reply != nullptr) {
+        CHECK_EQ(reply->command, "VERSION");
+        CHECK_EQ(reply->args, "SomeClient 1.0");
+    }
+    CHECK_EQ(h.countOf<miracle::ev::NoticeMessage>(), std::size_t{0});
 }
 
 TEST(notices_are_their_own_event) {

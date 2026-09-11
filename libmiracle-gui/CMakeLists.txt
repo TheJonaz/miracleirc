@@ -16,6 +16,7 @@ qt_add_library(miracle-gui STATIC
     src/inputbox.cpp
     src/mainwindow.cpp
     src/nicklistview.cpp
+    src/serverlistdialog.cpp
     src/settingsdialog.cpp
     src/theme.cpp
     src/updatechecker.cpp
@@ -27,6 +28,7 @@ qt_add_library(miracle-gui STATIC
     include/miracle/gui/inputbox.h
     include/miracle/gui/mainwindow.h
     include/miracle/gui/nicklistview.h
+    include/miracle/gui/serverlistdialog.h
     include/miracle/gui/settingsdialog.h
     include/miracle/gui/updatechecker.h)
 

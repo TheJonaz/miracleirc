@@ -62,6 +62,10 @@ public:
     /// single shared list would let the first to register swallow them all.
     QStringList pendingJoins;
 
+    /// Commands to run once this network finishes registering — the server
+    /// list's "perform", e.g. identifying to services. Run after the joins.
+    QStringList perform;
+
 private:
     EventBus bus_;
     Session session_;

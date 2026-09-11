@@ -45,6 +45,7 @@
 #include "miracle/gui/aboutdialog.h"
 #include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
+#include "miracle/gui/serverlistdialog.h"
 #include "miracle/gui/settingsdialog.h"
 #include "miracle/gui/updatechecker.h"
 #include "miracle/net/connection.h"
@@ -397,6 +398,8 @@ void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
     connect(file->addAction(tr("&Connect...")), &QAction::triggered, this,
             [this]() { showConnectDialog(); });
+    connect(file->addAction(tr("Server &List...")), &QAction::triggered, this,
+            [this]() { showServerList(); });
     connect(file->addAction(tr("&Disconnect")), &QAction::triggered, this, [this]() {
         // Drops the active network's link — a user-initiated quit, so its
         // windows stay open and it does not auto-reconnect. This is the toolbar
@@ -940,6 +943,20 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     server->session().join(channel.toStdString());
                 }
                 server->pendingJoins.clear();
+                // The server list's "perform": each line run as if typed in
+                // this network's status window, after the joins. active_ is
+                // pointed here for the duration so the commands land on the
+                // right network.
+                if (!server->perform.isEmpty()) {
+                    ServerConnection* previous = active_;
+                    active_ = server;
+                    for (const QString& line : server->perform) {
+                        if (!line.trimmed().isEmpty()) {
+                            handleInput(QString(), line);
+                        }
+                    }
+                    active_ = previous;
+                }
                 server->reconnectAttempts = 0;  // a clean registration resets the backoff
                 updateStatusBar();
                 refreshTree();
@@ -2373,6 +2390,52 @@ bool MainWindow::confirmCertificate(const QString& host, const QList<QSslError>&
                      .arg(host, digest));
     }
     return true;
+}
+
+void MainWindow::showServerList() {
+    ServerListDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted || !dialog.shouldConnect()) {
+        return;
+    }
+    const ServerEntry entry = dialog.selectedEntry();
+    if (entry.host.isEmpty()) {
+        return;
+    }
+
+    // Start from the current identity so name and real name carry over, then
+    // apply the entry's overrides.
+    SessionConfig cfg = active_->session().config();
+    if (!entry.nick.isEmpty()) {
+        cfg.nick = entry.nick.toStdString();
+    }
+    if (entry.sasl) {
+        cfg.saslAccount = entry.login.toStdString();
+        cfg.saslPassword = entry.password.toStdString();
+        cfg.password.clear();
+    } else {
+        cfg.saslAccount.clear();
+        cfg.saslPassword.clear();
+        cfg.password = entry.login.isEmpty()
+                           ? entry.password.toStdString()
+                           : (entry.login + QLatin1Char(':') + entry.password).toStdString();
+    }
+
+    // A new network in its own window when the current one is busy, otherwise
+    // the current one — the same rule the Connect dialog follows.
+    const QString label = entry.name.isEmpty() ? entry.host : entry.name;
+    ServerConnection* server;
+    if (active_->connection().isConnected()) {
+        server = addServer(cfg, label);
+    } else {
+        server = active_;
+        server->session().setConfig(cfg);
+        server->displayName = label;
+        active_ = server;
+    }
+    server->pendingJoins = entry.channels;
+    server->perform = entry.perform;
+    active_ = server;
+    connectToServer(entry.host, entry.port, entry.tls);
 }
 
 void MainWindow::showConnectDialog() {

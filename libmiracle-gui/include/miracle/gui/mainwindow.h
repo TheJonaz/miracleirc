@@ -241,6 +241,10 @@ private:
     void showHelp(const QString& target);
     void showConnectDialog();
 
+    /// Opens the server list, and connects to the chosen saved network —
+    /// applying its identity, auto-join and perform — when Connect is pressed.
+    void showServerList();
+
     /// Opens the Options dialog, wired so that a theme pick and any colour
     /// tweak apply live behind it. The one entry point the menu and the
     /// toolbar both use, so neither can forget to connect a signal.

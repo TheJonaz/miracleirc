@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QDateTime>
 #include <QHash>
 #include <QList>
 #include <QMainWindow>
@@ -327,6 +328,11 @@ private:
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;
     bool quitting_ = false;
+
+    /// The timestamp appendTo stamps the next line with, set for the duration
+    /// of one event to its IRCv3 server-time and cleared after. Invalid means
+    /// "stamp as now" — the common case, and every case outside onEvent.
+    QDateTime nextLineTime_;
 
     // What the Connect dialog opens with next time — the last thing that was
     // asked for, so a failed attempt can be corrected rather than retyped.

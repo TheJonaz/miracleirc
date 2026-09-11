@@ -69,6 +69,14 @@ void NickListView::setUsers(const std::vector<User>& users, const PrefixMap& pre
                 default:  colour = theme_.nickOp; break;  // an unknown elevated prefix
             }
         }
+        // Away users recede: dimmed and italic, so who is actually around
+        // reads at a glance without hunting.
+        if (user.away) {
+            colour = theme_.dim;
+            QFont away = item->font();
+            away.setItalic(true);
+            item->setFont(away);
+        }
         item->setForeground(colour);
         nicks_.append(nick);
 

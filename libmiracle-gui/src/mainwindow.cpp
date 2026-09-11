@@ -79,6 +79,35 @@ FormattedText formatted(const QString& text) {
     return parseFormatting(text.toStdString());
 }
 
+/// Parses an IRCv3 server-time tag ("2023-08-15T12:34:56.789Z", always UTC)
+/// into a local QDateTime. Invalid — meaning "stamp it now" — when the tag is
+/// absent or unparseable.
+QDateTime parseServerTime(const std::string& iso) {
+    if (iso.empty()) {
+        return {};
+    }
+    QDateTime dt = QDateTime::fromString(QString::fromStdString(iso), Qt::ISODateWithMs);
+    if (!dt.isValid()) {
+        return {};
+    }
+    if (dt.timeSpec() == Qt::LocalTime) {
+        dt.setTimeSpec(Qt::UTC);  // the tag is defined as UTC; assume it if unmarked
+    }
+    return dt.toLocalTime();
+}
+
+/// The server-time of an event, for the events that carry one. A compile-time
+/// check keeps this working across the whole variant: events without a `time`
+/// member simply yield an invalid time.
+template <class T>
+QDateTime eventTimeOf(const T& event) {
+    if constexpr (requires { event.time; }) {
+        return parseServerTime(event.time);
+    } else {
+        return {};
+    }
+}
+
 QString qs(const std::string& text) {
     return QString::fromStdString(text);
 }
@@ -678,7 +707,10 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     }
 
     ChatLine line;
-    line.timestamp = QDateTime::currentDateTime();
+    // Server-time when the current event carried one (bouncer playback, a
+    // relayed line), otherwise now. nextLineTime_ is set for the duration of
+    // one event in onEvent and cleared after, so command echoes stamp as now.
+    line.timestamp = nextLineTime_.isValid() ? nextLineTime_ : QDateTime::currentDateTime();
     line.kind = kind;
     line.source = source;
     line.prefixes = prefixes;
@@ -727,6 +759,11 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
     std::visit(
         [this, server](const auto& e) {
             using T = std::decay_t<decltype(e)>;
+
+            // For the duration of this event, lines are stamped with its
+            // server-time when it has one; appendTo reads this. Cleared after
+            // the visit so anything appended outside an event stamps as now.
+            nextLineTime_ = eventTimeOf(e);
 
             if constexpr (std::is_same_v<T, Connecting>) {
                 appendTo(server, kStatusKey, LineKind::Server, QString(),
@@ -920,6 +957,8 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
             // headless client is where the wire form belongs.
         },
         event);
+
+    nextLineTime_ = QDateTime();  // back to "stamp as now" between events
 }
 
 // --- input ----------------------------------------------------------------
@@ -1913,6 +1952,10 @@ void MainWindow::saveOpenNetworks() {
         // asks for; a keyring is a later refinement.
         settings.setValue(QStringLiteral("password"),
                           qs(server->session().config().password));
+        settings.setValue(QStringLiteral("saslAccount"),
+                          qs(server->session().config().saslAccount));
+        settings.setValue(QStringLiteral("saslPassword"),
+                          qs(server->session().config().saslPassword));
         QStringList channels;
         for (const Channel& channel : server->session().network().channels()) {
             channels.append(qs(channel.name()));
@@ -1930,6 +1973,8 @@ void MainWindow::restoreOpenNetworks() {
         std::uint16_t port = 6697;
         bool tls = true;
         QString password;
+        QString saslAccount;
+        QString saslPassword;
         QStringList channels;
     };
     std::vector<Saved> saved;
@@ -1946,6 +1991,8 @@ void MainWindow::restoreOpenNetworks() {
             settings.value(QStringLiteral("port"), 6697).toUInt());
         s.tls = settings.value(QStringLiteral("tls"), true).toBool();
         s.password = settings.value(QStringLiteral("password")).toString();
+        s.saslAccount = settings.value(QStringLiteral("saslAccount")).toString();
+        s.saslPassword = settings.value(QStringLiteral("saslPassword")).toString();
         s.channels = settings.value(QStringLiteral("channels")).toStringList();
         saved.push_back(std::move(s));
     }
@@ -1976,9 +2023,11 @@ void MainWindow::restoreOpenNetworks() {
 
     for (std::size_t i = 0; i < saved.size(); ++i) {
         const Saved& s = saved[i];
-        // Each network dials with the shared identity but its own password.
+        // Each network dials with the shared identity but its own credentials.
         SessionConfig cfg = baseConfig;
         cfg.password = s.password.toStdString();
+        cfg.saslAccount = s.saslAccount.toStdString();
+        cfg.saslPassword = s.saslPassword.toStdString();
 
         // The first saved network reuses the network the window opened with;
         // the rest each get a fresh one.
@@ -2116,9 +2165,16 @@ void MainWindow::showConnectDialog() {
         settings.value(QStringLiteral("identity/user"), qs(cfg.user)).toString());
     dialog.setServerHistory(settings.value(QStringLiteral("server/history")).toStringList());
     dialog.setServer(lastHost_, lastPort_, lastUseTls_);
-    // The password of the network being edited, so reconnecting to a bouncer
-    // does not mean retyping it. Split back into login and password fields.
-    dialog.setServerPassword(qs(cfg.password));
+    // The credentials of the network being edited, so reconnecting to a
+    // bouncer or a SASL network does not mean retyping them. A SASL account on
+    // the config turns the checkbox on and fills login/password from it;
+    // otherwise the fields carry the PASS.
+    if (!cfg.saslAccount.empty()) {
+        dialog.setUseSasl(true);
+        dialog.setServerPassword(qs(cfg.saslAccount) + QLatin1Char(':') + qs(cfg.saslPassword));
+    } else {
+        dialog.setServerPassword(qs(cfg.password));
+    }
     // Default to a new network when the current one is already busy, so a
     // second Connect does the natural thing without a tick; on a free window
     // it stays off and Connect fills the window you are in.
@@ -2141,8 +2197,17 @@ void MainWindow::showConnectDialog() {
     next.alternativeNicks = dialog.alternative().isEmpty()
                                 ? std::vector<std::string>{}
                                 : std::vector<std::string>{dialog.alternative().toStdString()};
-    // Sent as PASS on registration — empty when both password fields are blank.
-    next.password = dialog.serverPassword().toStdString();
+    // Login and password go to SASL or to PASS, never both: SASL authenticates
+    // before registration, PASS is the plain server password.
+    if (dialog.useSasl()) {
+        next.saslAccount = dialog.login().toStdString();
+        next.saslPassword = dialog.password().toStdString();
+        next.password.clear();
+    } else {
+        next.password = dialog.serverPassword().toStdString();
+        next.saslAccount.clear();
+        next.saslPassword.clear();
+    }
 
     settings.setValue(QStringLiteral("identity/nick"), dialog.nick());
     settings.setValue(QStringLiteral("identity/alt"), dialog.alternative());

@@ -17,6 +17,14 @@ struct User {
     std::string user;
     std::string host;
 
+    /// Services account this user is logged in as, learned from extended-join
+    /// and account-notify. Empty when unknown or logged out.
+    std::string account;
+
+    /// Whether the user is marked away, tracked live from away-notify. Shown
+    /// dimmed in the member list.
+    bool away = false;
+
     /// Status prefixes this user holds here, e.g. "@" or "@+". Kept sorted
     /// most-privileged first so that front() is the one to display.
     std::string prefixes;
@@ -98,6 +106,7 @@ public:
     [[nodiscard]] const std::string& host() const noexcept { return host_; }
 
     [[nodiscard]] const std::vector<Channel>& channels() const noexcept { return channels_; }
+    [[nodiscard]] std::vector<Channel>& channels() noexcept { return channels_; }
 
     Channel& addChannel(std::string name);
     bool removeChannel(std::string_view name);

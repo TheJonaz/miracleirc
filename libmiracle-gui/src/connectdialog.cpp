@@ -29,10 +29,13 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     email_->setPlaceholderText(tr("(optional)"));
 
     login_ = new QLineEdit(this);
-    login_->setPlaceholderText(tr("(optional, e.g. ZNC user)"));
+    login_->setPlaceholderText(tr("(optional, e.g. ZNC user or SASL account)"));
     password_ = new QLineEdit(this);
     password_->setEchoMode(QLineEdit::Password);
     password_->setPlaceholderText(tr("(optional)"));
+    sasl_ = new QCheckBox(tr("Authenticate with SASL"), this);
+    sasl_->setToolTip(tr("Use SASL PLAIN with the login and password above, "
+                         "rather than sending a server password."));
 
     server_ = new QComboBox(this);
     server_->setEditable(true);
@@ -71,6 +74,7 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     form->addRow(tr("Port:"), portRow);
     form->addRow(tr("Login:"), login_);
     form->addRow(tr("Password:"), password_);
+    form->addRow(QString(), sasl_);
 
     auto* connectBtn = new QPushButton(tr("Connect"), this);
     connectBtn->setDefault(true);
@@ -190,6 +194,22 @@ void ConnectDialog::setServerPassword(const QString& combined) {
         login_->setText(combined.left(colon));
         password_->setText(combined.mid(colon + 1));
     }
+}
+
+QString ConnectDialog::login() const {
+    return login_->text().trimmed();
+}
+
+QString ConnectDialog::password() const {
+    return password_->text();
+}
+
+bool ConnectDialog::useSasl() const {
+    return sasl_->isChecked();
+}
+
+void ConnectDialog::setUseSasl(bool on) {
+    sasl_->setChecked(on);
 }
 
 QString ConnectDialog::host() const {

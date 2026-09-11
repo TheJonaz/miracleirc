@@ -54,24 +54,28 @@ struct ChannelMessage {
     std::string channel;
     std::string text;
     bool action = false;  ///< True for CTCP ACTION, i.e. /me.
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct PrivateMessage {
     Prefix from;
     std::string text;
     bool action = false;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct NoticeMessage {
     Prefix from;
     std::string target;  ///< Channel or our own nick.
     std::string text;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct Joined {
     Prefix who;
     std::string channel;
     bool self = false;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct Parted {
@@ -79,6 +83,7 @@ struct Parted {
     std::string channel;
     std::string reason;
     bool self = false;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct Kicked {
@@ -87,12 +92,14 @@ struct Kicked {
     std::string who;
     std::string reason;
     bool self = false;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct Quit {
     Prefix who;
     std::string reason;
     std::vector<std::string> channels;  ///< Channels we shared with them.
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct NickChanged {
@@ -100,12 +107,14 @@ struct NickChanged {
     std::string from;
     std::string to;
     bool self = false;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct TopicChanged {
     Prefix who;  ///< Empty when the topic came from a 332 numeric on join.
     std::string channel;
     std::string topic;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 struct ModesChanged {
@@ -113,6 +122,7 @@ struct ModesChanged {
     std::string target;  ///< Channel name, or our nick for a user mode.
     std::string modes;   ///< The mode string as sent, e.g. "+oo-v".
     std::vector<std::string> args;
+    std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
 };
 
 /// The name list for a channel is complete — 366 has arrived. The channel's

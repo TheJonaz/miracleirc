@@ -17,6 +17,14 @@ struct SessionConfig {
     std::string realName = "MiracleIRC";
     std::string password;  ///< Server password, sent as PASS when set.
 
+    /// SASL PLAIN credentials. When `saslAccount` is set the client negotiates
+    /// the `sasl` capability and authenticates before registration completes —
+    /// the modern way to identify to services and locked networks, and how a
+    /// login is meant to reach a network like Libera. Independent of
+    /// `password` (PASS): a bouncer may want one, a network the other.
+    std::string saslAccount;
+    std::string saslPassword;
+
     /// Nicks to try in order when the server rejects one as taken. When these
     /// run out, an underscore is appended to the last attempt and so on.
     std::vector<std::string> alternativeNicks;
@@ -97,6 +105,18 @@ private:
     void handleTopic(const Message& message);
     void handleMode(const Message& message);
     void handleCap(const Message& message);
+    void handleChgHost(const Message& message);
+    void handleAway(const Message& message);
+    void handleAccount(const Message& message);
+
+    /// The SASL exchange, run inside CAP negotiation once the `sasl` capability
+    /// is granted. beginSasl sends the mechanism; handleAuthenticate answers
+    /// the server's challenge with the credentials; finishSasl releases the
+    /// held-open CAP END once the server reports the result (900/903 on
+    /// success, 904/905/906/908 on failure — either way registration proceeds).
+    void beginSasl();
+    void handleAuthenticate(const Message& message);
+    void finishSasl();
 
     /// Sends one CAP REQ for `wanted`, or ends negotiation when there is
     /// nothing to ask for.
@@ -134,6 +154,10 @@ private:
     std::vector<std::string> capEnabled_;
     std::size_t capRequests_ = 0;  ///< Outstanding REQs still awaiting ACK or NAK.
     std::string pendingNick_;
+
+    /// SASL holds CAP END open while it runs, so registration waits for the
+    /// authentication result rather than racing past it.
+    bool saslInProgress_ = false;
 
     /// Channels whose NAMES burst is still arriving. The user list is rebuilt
     /// from scratch on 366 rather than merged, so that a re-issued /names

@@ -12,6 +12,14 @@ namespace {
 constexpr char kCtcpDelimiter = '\001';
 constexpr std::string_view kActionPrefix = "ACTION ";
 
+/// The IRCv3 server-time tag, when the message carries one. Empty otherwise,
+/// which the interface reads as "stamp it with now". A bouncer's playback and
+/// a relayed line both put the real time here, so the client shows when a
+/// thing was said rather than when it heard about it.
+std::string serverTime(const Message& message) {
+    return std::string(message.tags.value("time"));
+}
+
 /// CTCP payloads are wrapped in \001. ACTION is the one every client shows
 /// inline rather than as a protocol exchange, so it is unwrapped here; the
 /// rest wait for the CTCP work in F4.
@@ -73,6 +81,40 @@ NamesEntry splitNamesEntry(std::string_view entry, const PrefixMap& prefixes) {
     }
     out.user = std::string(userhost.substr(0, at));
     out.host = std::string(userhost.substr(at + 1));
+    return out;
+}
+
+/// Standard base64, for the SASL PLAIN payload. Kept here rather than pulled
+/// from Qt because libmiracle is deliberately Qt-free.
+std::string base64Encode(std::string_view data) {
+    static constexpr char kTable[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((data.size() + 2) / 3) * 4);
+    std::size_t i = 0;
+    while (i + 3 <= data.size()) {
+        const auto a = static_cast<unsigned char>(data[i]);
+        const auto b = static_cast<unsigned char>(data[i + 1]);
+        const auto c = static_cast<unsigned char>(data[i + 2]);
+        out += kTable[a >> 2];
+        out += kTable[((a & 0x03) << 4) | (b >> 4)];
+        out += kTable[((b & 0x0F) << 2) | (c >> 6)];
+        out += kTable[c & 0x3F];
+        i += 3;
+    }
+    if (data.size() - i == 1) {
+        const auto a = static_cast<unsigned char>(data[i]);
+        out += kTable[a >> 2];
+        out += kTable[(a & 0x03) << 4];
+        out += "==";
+    } else if (data.size() - i == 2) {
+        const auto a = static_cast<unsigned char>(data[i]);
+        const auto b = static_cast<unsigned char>(data[i + 1]);
+        out += kTable[a >> 2];
+        out += kTable[((a & 0x03) << 4) | (b >> 4)];
+        out += kTable[(b & 0x0F) << 2];
+        out += '=';
+    }
     return out;
 }
 
@@ -173,6 +215,10 @@ void Session::handle(const Message& message) {
     if (command == "MODE") { handleMode(message); return; }
     if (command == "PRIVMSG") { handlePrivmsg(message); return; }
     if (command == "NOTICE") { handleNotice(message); return; }
+    if (command == "AUTHENTICATE") { handleAuthenticate(message); return; }
+    if (command == "CHGHOST") { handleChgHost(message); return; }
+    if (command == "AWAY") { handleAway(message); return; }
+    if (command == "ACCOUNT") { handleAccount(message); return; }
 
     if (!message.isNumeric()) {
         return;
@@ -185,6 +231,12 @@ void Session::handle(const Message& message) {
         case 353: handleNames(message); break;
         case 366: handleEndOfNames(message); break;
         case 433: handleNickInUse(message); break;
+        // SASL results, which release the held-open CAP END either way. 903 is
+        // success; 904/905/906 are failure and abort; 908 lists the mechanisms
+        // when the one we tried is unavailable.
+        case 903: case 904: case 905: case 906: case 908:
+            finishSasl();
+            break;
         default: break;
     }
 
@@ -211,6 +263,18 @@ const std::vector<std::string>& Session::wantedCapabilities() {
         // Lets the server tell us about capabilities appearing and vanishing
         // mid-session; handleCap answers NEW and DEL, so this is honest.
         "cap-notify",
+        // Stamps each line with when it was actually sent. The one that
+        // matters most through a bouncer: playback then shows the real time
+        // rather than the moment the client reconnected.
+        "server-time",
+        // Keeps the member list honest without polling: who went away or came
+        // back, who logged in or out of an account, and who changed host.
+        "away-notify",
+        "account-notify",
+        "chghost",
+        // JOIN then carries the account and real name, so a fresh join lands
+        // with more than a bare nick.
+        "extended-join",
     };
     return wanted;
 }
@@ -251,6 +315,13 @@ void Session::handleCap(const Message& message) {
                 ask.push_back(want);
             }
         }
+        // sasl is asked for only when there is something to authenticate with,
+        // because requesting it commits us to running the exchange before the
+        // server will finish registration.
+        if (!config_.saslAccount.empty() &&
+            std::find(capOffered_.begin(), capOffered_.end(), "sasl") != capOffered_.end()) {
+            ask.emplace_back("sasl");
+        }
         requestCapabilities(ask);
         return;
     }
@@ -271,6 +342,14 @@ void Session::handleCap(const Message& message) {
         bus_.publish(ev::CapabilitiesChanged{capEnabled_});
         if (capRequests_ > 0) {
             --capRequests_;
+        }
+        // A granted sasl means the exchange runs now, and CAP END waits for it
+        // (endCapNegotiation holds off while saslInProgress_). Begin it once,
+        // even if the ACK for sasl and the ACK that empties capRequests_ are
+        // the same line.
+        if (!saslInProgress_ && !config_.saslAccount.empty() &&
+            std::find(capEnabled_.begin(), capEnabled_.end(), "sasl") != capEnabled_.end()) {
+            beginSasl();
         }
         if (capRequests_ == 0) {
             endCapNegotiation();
@@ -348,8 +427,62 @@ void Session::endCapNegotiation() {
     if (!capNegotiating_) {
         return;
     }
+    // SASL holds the door: registration must not proceed until the exchange
+    // finishes, so END waits for finishSasl to call back in.
+    if (saslInProgress_) {
+        return;
+    }
     capNegotiating_ = false;
     sendCommand("CAP", {"END"});
+}
+
+void Session::beginSasl() {
+    saslInProgress_ = true;
+    // PLAIN is the mechanism the account/password pair speaks. The server
+    // answers with "AUTHENTICATE +", and handleAuthenticate sends the payload.
+    sendCommand("AUTHENTICATE", {"PLAIN"});
+}
+
+void Session::handleAuthenticate(const Message& message) {
+    if (!saslInProgress_) {
+        return;
+    }
+    // The server's go-ahead is "AUTHENTICATE +". Anything else mid-exchange is
+    // a continuation we do not need for a payload this short.
+    if (message.param(0) != "+") {
+        return;
+    }
+    // SASL PLAIN: authzid \0 authcid \0 passwd, with an empty authzid.
+    std::string plain;
+    plain.push_back('\0');
+    plain += config_.saslAccount;
+    plain.push_back('\0');
+    plain += config_.saslPassword;
+
+    const std::string payload = base64Encode(plain);
+    // A payload that is a multiple of 400 bytes needs an empty continuation so
+    // the server knows it has ended; in practice it is one short line.
+    std::size_t offset = 0;
+    do {
+        const std::string chunk = payload.substr(offset, 400);
+        sendCommand("AUTHENTICATE", {chunk.empty() ? "+" : chunk});
+        offset += 400;
+    } while (offset < payload.size());
+    if (payload.size() % 400 == 0) {
+        sendCommand("AUTHENTICATE", {"+"});
+    }
+}
+
+void Session::finishSasl() {
+    // However it ended, registration proceeds: a failed login is the user's to
+    // sort out, not a reason to hang before the welcome. The numeric that
+    // brought us here is published like any other, so the status window shows
+    // what the server said.
+    if (!saslInProgress_) {
+        return;
+    }
+    saslInProgress_ = false;
+    endCapNegotiation();
 }
 
 void Session::handlePing(const Message& message) {
@@ -460,7 +593,8 @@ void Session::handleTopicNumeric(const Message& message) {
     if (Channel* channel = network_.channel(channelName)) {
         channel->setTopic(std::string(message.param(2)));
     }
-    bus_.publish(ev::TopicChanged{Prefix{}, channelName, std::string(message.param(2))});
+    bus_.publish(ev::TopicChanged{Prefix{}, channelName, std::string(message.param(2)),
+                                  serverTime(message)});
 }
 
 void Session::handleJoin(const Message& message) {
@@ -472,9 +606,14 @@ void Session::handleJoin(const Message& message) {
     user.nick = message.prefix.nick;
     user.user = message.prefix.user;
     user.host = message.prefix.host;
+    // extended-join: ":nick!u@h JOIN #chan <account> :<realname>". '*' is the
+    // logged-out marker; a bare JOIN has neither param and leaves account empty.
+    if (message.params.size() >= 2 && message.param(1) != "*") {
+        user.account = std::string(message.param(1));
+    }
     channel.addUser(std::move(user), network_.caseMapping());
 
-    bus_.publish(ev::Joined{message.prefix, channelName, self});
+    bus_.publish(ev::Joined{message.prefix, channelName, self, serverTime(message)});
 }
 
 void Session::handlePart(const Message& message) {
@@ -488,7 +627,7 @@ void Session::handlePart(const Message& message) {
         channel->removeUser(message.prefix.nick, network_.caseMapping());
     }
 
-    bus_.publish(ev::Parted{message.prefix, channelName, reason, self});
+    bus_.publish(ev::Parted{message.prefix, channelName, reason, self, serverTime(message)});
 }
 
 void Session::handleKick(const Message& message) {
@@ -507,13 +646,14 @@ void Session::handleKick(const Message& message) {
         channel->removeUser(target, network_.caseMapping());
     }
 
-    bus_.publish(ev::Kicked{message.prefix, channelName, target, reason, self});
+    bus_.publish(ev::Kicked{message.prefix, channelName, target, reason, self,
+                            serverTime(message)});
 }
 
 void Session::handleQuit(const Message& message) {
     const std::string reason(message.params.empty() ? "" : message.param(0));
     std::vector<std::string> affected = network_.removeUserEverywhere(message.prefix.nick);
-    bus_.publish(ev::Quit{message.prefix, reason, std::move(affected)});
+    bus_.publish(ev::Quit{message.prefix, reason, std::move(affected), serverTime(message)});
 }
 
 void Session::handleNick(const Message& message) {
@@ -526,7 +666,7 @@ void Session::handleNick(const Message& message) {
         network_.setMyNick(to);
     }
 
-    bus_.publish(ev::NickChanged{message.prefix, from, to, self});
+    bus_.publish(ev::NickChanged{message.prefix, from, to, self, serverTime(message)});
 }
 
 void Session::handleTopic(const Message& message) {
@@ -538,7 +678,7 @@ void Session::handleTopic(const Message& message) {
     if (Channel* channel = network_.channel(channelName)) {
         channel->setTopic(topic);
     }
-    bus_.publish(ev::TopicChanged{message.prefix, channelName, topic});
+    bus_.publish(ev::TopicChanged{message.prefix, channelName, topic, serverTime(message)});
 }
 
 void Session::handleMode(const Message& message) {
@@ -558,7 +698,7 @@ void Session::handleMode(const Message& message) {
         args.push_back(message.params[i]);
     }
     bus_.publish(ev::ModesChanged{message.prefix, target, std::string(message.param(1)),
-                                  std::move(args)});
+                                  std::move(args), serverTime(message)});
 }
 
 void Session::applyChannelModes(Channel& channel, const Message& message) {
@@ -618,9 +758,9 @@ void Session::handlePrivmsg(const Message& message) {
     const std::string body = isAction ? actionText : std::string(text);
 
     if (network_.isChannel(target)) {
-        bus_.publish(ev::ChannelMessage{message.prefix, target, body, isAction});
+        bus_.publish(ev::ChannelMessage{message.prefix, target, body, isAction, serverTime(message)});
     } else {
-        bus_.publish(ev::PrivateMessage{message.prefix, body, isAction});
+        bus_.publish(ev::PrivateMessage{message.prefix, body, isAction, serverTime(message)});
     }
 }
 
@@ -629,7 +769,49 @@ void Session::handleNotice(const Message& message) {
         return;
     }
     bus_.publish(ev::NoticeMessage{message.prefix, std::string(message.param(0)),
-                                   std::string(message.param(1))});
+                                   std::string(message.param(1)), serverTime(message)});
+}
+
+void Session::handleChgHost(const Message& message) {
+    // :nick!user@host CHGHOST <newuser> <newhost>
+    if (message.params.size() < 2) {
+        return;
+    }
+    const std::string_view nick = message.prefix.nick;
+    const std::string newUser(message.param(0));
+    const std::string newHost(message.param(1));
+    for (Channel& channel : network_.channels()) {
+        if (User* user = channel.findUser(nick, network_.caseMapping())) {
+            user->user = newUser;
+            user->host = newHost;
+        }
+    }
+}
+
+void Session::handleAway(const Message& message) {
+    // :nick!user@host AWAY [:reason] — a reason means away, none means back.
+    const bool away = !message.params.empty();
+    const std::string_view nick = message.prefix.nick;
+    for (Channel& channel : network_.channels()) {
+        if (User* user = channel.findUser(nick, network_.caseMapping())) {
+            user->away = away;
+            // Nudge the member list to redraw; NamesComplete is the "this
+            // channel's list is current, show it" signal the interface already
+            // acts on.
+            bus_.publish(ev::NamesComplete{channel.name()});
+        }
+    }
+}
+
+void Session::handleAccount(const Message& message) {
+    // :nick!user@host ACCOUNT <account|*> — '*' means logged out.
+    const std::string account = message.param(0) == "*" ? std::string() : std::string(message.param(0));
+    const std::string_view nick = message.prefix.nick;
+    for (Channel& channel : network_.channels()) {
+        if (User* user = channel.findUser(nick, network_.caseMapping())) {
+            user->account = account;
+        }
+    }
 }
 
 // --- outbound -------------------------------------------------------------

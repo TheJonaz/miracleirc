@@ -54,6 +54,16 @@ public:
     /// bare password), splitting on the first colon.
     void setServerPassword(const QString& combined);
 
+    /// The Login and Password fields, raw. When SASL is on these are the SASL
+    /// account and password; when off they combine into the PASS above.
+    [[nodiscard]] QString login() const;
+    [[nodiscard]] QString password() const;
+
+    /// Whether to authenticate with SASL (using Login/Password as the account
+    /// and password) rather than sending them as a server PASS.
+    [[nodiscard]] bool useSasl() const;
+    void setUseSasl(bool on);
+
     // --- server ---
     [[nodiscard]] QString host() const;
     [[nodiscard]] std::uint16_t port() const;
@@ -87,6 +97,7 @@ private:
     QLineEdit* email_ = nullptr;
     QLineEdit* login_ = nullptr;     ///< Optional account/user, e.g. a ZNC user.
     QLineEdit* password_ = nullptr;  ///< Server/bouncer password (masked).
+    QCheckBox* sasl_ = nullptr;      ///< Authenticate with SASL, not PASS.
     QComboBox* server_ = nullptr;
     QSpinBox* port_ = nullptr;
     QCheckBox* ssl_ = nullptr;

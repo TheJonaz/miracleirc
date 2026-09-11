@@ -109,6 +109,15 @@ bool Connection::isConnected() const {
     return socket_ != nullptr && socket_->state() == QAbstractSocket::ConnectedState;
 }
 
+std::uint32_t Connection::localAddressV4() const {
+    if (socket_ == nullptr) {
+        return 0;
+    }
+    bool ok = false;
+    const quint32 address = socket_->localAddress().toIPv4Address(&ok);
+    return ok ? address : 0;
+}
+
 void Connection::onConnected() {
     // Both connected() and encrypted() land here. For a TLS connection only
     // the second one means we may write, so the plain signal is ignored until

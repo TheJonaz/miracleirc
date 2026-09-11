@@ -41,6 +41,7 @@ class Connection;
 namespace miracle::gui {
 
 class ChannelListDialog;
+class DccManager;
 
 /// The application window: menu bar, tool bar, tree of open windows, and the
 /// MDI area they live in.
@@ -209,6 +210,7 @@ private:
     void cmdClose(const QString& target, const QString& rest);
     void cmdIgnore(const QString& target, const QString& rest);
     void cmdUnignore(const QString& target, const QString& rest);
+    void cmdDcc(const QString& target, const QString& rest);
 
     /// True when a message from `from` should be suppressed, i.e. its
     /// nick!user@host matches a mask on the ignore list.
@@ -345,6 +347,7 @@ private:
     QAction* connectAction_ = nullptr;      ///< Connect ⇄ Disconnect, one button.
     QToolButton* favouritesButton_ = nullptr;
     ChannelListDialog* channelList_ = nullptr;  ///< The /list window; created on first use.
+    DccManager* dccManager_ = nullptr;          ///< DCC file transfers.
 
     QSystemTrayIcon* tray_ = nullptr;  ///< For desktop notifications; null when unavailable.
 

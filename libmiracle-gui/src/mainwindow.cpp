@@ -11,6 +11,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMessageBox>
@@ -45,6 +46,7 @@
 #include "miracle/gui/aboutdialog.h"
 #include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
+#include "miracle/gui/dccmanager.h"
 #include "miracle/gui/serverlistdialog.h"
 #include "miracle/gui/settingsdialog.h"
 #include "miracle/gui/updatechecker.h"
@@ -273,6 +275,20 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // that finds nothing, or cannot reach the CDN, is not the user's problem
     // and has no business drawing the eye. The mark only ever appears; it
     // never flickers a "no news" of its own.
+
+    // DCC file transfers. The sender and local-address callbacks read active_
+    // at call time, so a transfer uses whichever network is in front; results
+    // land in the status window.
+    dccManager_ = new DccManager(
+        this,
+        [this](const QString& nick, const QString& body) {
+            active_->session().privmsg(nick.toStdString(),
+                                       "\x01" + body.toStdString() + "\x01");
+        },
+        [this]() { return active_->connection().localAddressV4(); });
+    connect(dccManager_, &DccManager::status, this, [this](const QString& text) {
+        appendTo(kStatusKey, LineKind::Server, QString(), text);
+    });
 
     // A few seconds after the window is up, off the critical path of getting
     // connected. Fire-and-forget; the answer arrives on a signal.
@@ -1013,6 +1029,14 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 if (isIgnored(e.from)) {
                     return;
                 }
+                if (e.command == "DCC") {
+                    // A direct-transfer request: the DCC manager takes it, on
+                    // this network. active_ is pointed here so its callbacks and
+                    // status land on the right one.
+                    active_ = server;
+                    dccManager_->handleRequest(qs(e.from.nick), qs(e.args));
+                    return;
+                }
                 // The session has already answered the ones it knows; this is
                 // the record that it happened. A channel CTCP shows in the
                 // channel, a private one in the status window.
@@ -1265,6 +1289,8 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
          &MainWindow::cmdIgnore},
         {"unignore", "/unignore <nick|mask>", "stop ignoring someone",
          &MainWindow::cmdUnignore},
+        {"dcc", "/dcc send <nick> [file]", "send a file directly to someone",
+         &MainWindow::cmdDcc},
         {"help", "/help [command]", "list the commands, or explain one",
          &MainWindow::cmdHelp},
         {"raw quote", "/raw <line>", "send a protocol line as typed", &MainWindow::cmdRaw},
@@ -1745,6 +1771,26 @@ void MainWindow::cmdIgnore(const QString& target, const QString& rest) {
         QSettings().setValue(QStringLiteral("ignore/masks"), ignoreMasks_);
     }
     appendTo(target, LineKind::Server, QString(), tr("Now ignoring %1.").arg(mask));
+}
+
+void MainWindow::cmdDcc(const QString& target, const QString& rest) {
+    const auto [sub, remainder] = firstWord(rest);
+    if (sub.compare(QStringLiteral("send"), Qt::CaseInsensitive) != 0) {
+        usageError(target, QStringLiteral("dcc"));
+        return;
+    }
+    auto [nick, path] = firstWord(remainder);
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("dcc"));
+        return;
+    }
+    if (path.isEmpty()) {
+        path = QFileDialog::getOpenFileName(this, tr("Send file to %1").arg(nick));
+        if (path.isEmpty()) {
+            return;  // cancelled
+        }
+    }
+    dccManager_->offerFile(nick, path);
 }
 
 void MainWindow::cmdUnignore(const QString& target, const QString& rest) {

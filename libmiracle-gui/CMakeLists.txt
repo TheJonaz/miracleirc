@@ -12,6 +12,7 @@ qt_add_library(miracle-gui STATIC
     src/chatview.cpp
     src/chatwindow.cpp
     src/connectdialog.cpp
+    src/dccmanager.cpp
     src/identd.cpp
     src/inputbox.cpp
     src/mainwindow.cpp
@@ -25,6 +26,7 @@ qt_add_library(miracle-gui STATIC
     include/miracle/gui/chatview.h
     include/miracle/gui/chatwindow.h
     include/miracle/gui/connectdialog.h
+    include/miracle/gui/dccmanager.h
     include/miracle/gui/inputbox.h
     include/miracle/gui/mainwindow.h
     include/miracle/gui/nicklistview.h

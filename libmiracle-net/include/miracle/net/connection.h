@@ -49,6 +49,11 @@ public:
 
     [[nodiscard]] bool isConnected() const;
 
+    /// The local end of this connection as an IPv4 address in host byte order —
+    /// what a DCC offer advertises so the peer knows where to dial back.
+    /// Zero when the socket is not connected or the local end is not IPv4.
+    [[nodiscard]] std::uint32_t localAddressV4() const;
+
     /// Accept a server certificate that does not validate. Off by default;
     /// exists because self-signed certificates are common on small networks
     /// and refusing them outright would make those networks unreachable.

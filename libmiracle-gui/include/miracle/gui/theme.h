@@ -5,6 +5,8 @@
 #include <QColor>
 #include <QFont>
 
+#include <vector>
+
 #include "miracle/format.h"
 
 namespace miracle::gui {
@@ -60,6 +62,11 @@ struct Theme {
 
     QFont font;
 
+    /// A soft neon bloom behind the text: the chat view redraws each line
+    /// offset at low opacity, so every glyph gets a faint halo in its own
+    /// colour. Off for the flat themes; on for Neon, where it is the point.
+    bool glow = false;
+
     /// Resolves a wire colour against this theme, substituting the theme's
     /// own foreground or background where the text asked for the default.
     [[nodiscard]] QColor resolve(const Color& color, bool isBackground) const;
@@ -79,6 +86,17 @@ struct Theme {
     /// accents. The body text stays crisp and readable; the glow is spent on
     /// nicks, links and events, not on what you actually read.
     [[nodiscard]] static Theme neon();
+
+    /// One editable colour of a theme: a stable id to save it under, a label a
+    /// person reads, and the member it addresses. The Colors options page and
+    /// the code that loads saved overrides both walk this one list, so the two
+    /// can never fall out of step over what is editable or what it is called.
+    struct ColorRole {
+        const char* id;
+        const char* label;
+        QColor Theme::* member;
+    };
+    [[nodiscard]] static const std::vector<ColorRole>& colorRoles();
 };
 
 }  // namespace miracle::gui

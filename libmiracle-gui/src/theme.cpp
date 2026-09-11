@@ -38,6 +38,33 @@ QFont mircFont() {
 
 }  // namespace
 
+const std::vector<Theme::ColorRole>& Theme::colorRoles() {
+    // Ordered as a person would want to work through them: the two that set the
+    // whole tone first, then the nick colours, then the event colours. The ids
+    // are the struct's own field names, so a saved override reads as what it is.
+    static const std::vector<ColorRole> roles = {
+        {"background", "Background", &Theme::background},
+        {"foreground", "Text", &Theme::foreground},
+        {"dim", "Timestamp", &Theme::dim},
+        {"selection", "Selection", &Theme::selection},
+        {"selectionText", "Selected text", &Theme::selectionText},
+        {"link", "Link", &Theme::link},
+        {"ownNick", "Own nick", &Theme::ownNick},
+        {"otherNick", "Other nick", &Theme::otherNick},
+        {"nickOp", "Op (member list)", &Theme::nickOp},
+        {"nickVoice", "Voice (member list)", &Theme::nickVoice},
+        {"nickOper", "Owner/admin (member list)", &Theme::nickOper},
+        {"join", "Join", &Theme::join},
+        {"part", "Part / quit / kick", &Theme::part},
+        {"notice", "Notice", &Theme::notice},
+        {"error", "Error", &Theme::error},
+        {"server", "Server / info", &Theme::server},
+        {"action", "Action", &Theme::action},
+        {"mode", "Mode / nick change", &Theme::mode},
+    };
+    return roles;
+}
+
 QColor Theme::resolve(const Color& color, bool isBackground) const {
     switch (color.kind) {
         case Color::Kind::Default:
@@ -174,33 +201,36 @@ Theme Theme::mirc() {
 }
 
 Theme Theme::neon() {
-    // Neon blue and bright white. The ground is a deep midnight navy — dark
-    // enough that saturated accents read as glowing rather than merely
-    // coloured — and what you read is crisp cool white. The glow is rationed:
-    // electric cyan for links and your own voice, blue for other people, and
-    // a single violet for the things that should jump (actions, operators),
-    // with warm amber and hot pink kept for notices and errors so the eye can
-    // still tell an alarm from the wash of blue.
+    // Neon blue and bright white, in the airier key of TabDesk: the ground is
+    // a lifted navy — deep enough that the accents still read as lit, but well
+    // clear of the near-black it used to be — and the blues are lighter and
+    // more luminous. A soft bloom (theme.glow) does the rest, giving every
+    // glyph a faint halo in its own colour. The accents are rationed: cyan for
+    // links and your own voice, a light sky blue for other people, a single
+    // violet for the things that should jump (actions, operators), and warm
+    // amber and pink kept for notices and errors so an alarm still stands out
+    // of the wash of blue.
     Theme theme;
-    theme.background = QColor(0x0A, 0x0F, 0x1E);  // deep midnight navy
-    theme.foreground = QColor(0xF1, 0xF7, 0xFF);  // bright cool white
-    theme.dim        = QColor(0x5C, 0x6E, 0x93);  // steel blue: timestamps
-    theme.selection  = QColor(0x12, 0x3A, 0x63);  // deep neon-blue block
-    theme.selectionText = QColor(0xEA, 0xF6, 0xFF);
-    theme.link       = QColor(0x29, 0xE6, 0xFF);  // neon cyan
-    theme.ownNick    = QColor(0x3A, 0xE0, 0xFF);  // neon cyan: you
-    theme.otherNick  = QColor(0x63, 0xA9, 0xFF);  // electric blue: others
-    theme.nickOp     = QColor(0x2E, 0xE8, 0xC4);  // neon teal: op
-    theme.nickVoice  = QColor(0x7F, 0xB2, 0xFF);  // soft neon blue: voice
-    theme.nickOper   = QColor(0xB3, 0x6B, 0xFF);  // neon violet: owner/admin
-    theme.join       = QColor(0x2F, 0xE8, 0xA6);  // neon mint
-    theme.part       = QColor(0xE7, 0x73, 0x89);  // soft neon rose
-    theme.notice     = QColor(0xFF, 0xC2, 0x4B);  // neon amber
-    theme.error      = QColor(0xFF, 0x3D, 0x63);  // hot neon pink-red
-    theme.server     = QColor(0x8F, 0xB6, 0xE8);  // cool steel blue: numerics
-    theme.action     = QColor(0xB3, 0x6B, 0xFF);  // neon violet: /me
-    theme.mode       = QColor(0x79, 0xE2, 0xFF);  // bright cyan: mode changes
+    theme.background = QColor(0x1C, 0x30, 0x52);  // lifted navy — lighter, bluer
+    theme.foreground = QColor(0xEA, 0xF2, 0xFF);  // bright airy white-blue
+    theme.dim        = QColor(0x8B, 0xA2, 0xC8);  // light steel blue: timestamps
+    theme.selection  = QColor(0x2C, 0x53, 0x8C);  // a lit navy block
+    theme.selectionText = QColor(0xF3, 0xF8, 0xFF);
+    theme.link       = QColor(0x5A, 0xD8, 0xFF);  // light cyan
+    theme.ownNick    = QColor(0x5C, 0xE2, 0xFF);  // light cyan: you
+    theme.otherNick  = QColor(0x8B, 0xBE, 0xFF);  // light sky blue: others
+    theme.nickOp     = QColor(0x53, 0xE8, 0xC8);  // light teal: op
+    theme.nickVoice  = QColor(0xA6, 0xC8, 0xFF);  // pale blue: voice
+    theme.nickOper   = QColor(0xC4, 0x92, 0xFF);  // light violet: owner/admin
+    theme.join       = QColor(0x5E, 0xE8, 0xB4);  // light mint
+    theme.part       = QColor(0xFF, 0x93, 0xAB);  // light rose
+    theme.notice     = QColor(0xFF, 0xD1, 0x76);  // light amber
+    theme.error      = QColor(0xFF, 0x72, 0x8B);  // light hot pink
+    theme.server     = QColor(0xAC, 0xC8, 0xF0);  // light steel blue: numerics
+    theme.action     = QColor(0xC4, 0x92, 0xFF);  // light violet: /me
+    theme.mode       = QColor(0x96, 0xE6, 0xFF);  // light cyan: mode changes
     theme.font = defaultChatFont();
+    theme.glow = true;  // the soft bloom that makes the accents read as neon
     return theme;
 }
 

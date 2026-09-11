@@ -2,9 +2,12 @@
 
 #pragma once
 
+#include <QColor>
 #include <QDialog>
+#include <QHash>
 
 #include "miracle/gui/identd.h"
+#include "miracle/gui/theme.h"
 
 class QLabel;
 class QProcess;
@@ -20,18 +23,33 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    /// `currentTheme` ("dark", "light" or "mirc") preselects the Themes page.
-    explicit SettingsDialog(QWidget* parent = nullptr,
-                            const QString& currentTheme = QStringLiteral("dark"));
+    /// `currentTheme` names the theme ("dark", "light", "mirc", "neon") and
+    /// preselects the Themes page; `themeColors` are its colours as they are
+    /// on screen right now, so the Colors page can show each swatch.
+    explicit SettingsDialog(QWidget* parent, const QString& currentTheme,
+                            const Theme& themeColors);
+
+    /// Repaints the Colors page swatches from `theme`. The window calls this
+    /// after it applies a theme pick, a colour tweak or a reset, so the
+    /// swatches always match what is on screen.
+    void showThemeColors(const Theme& theme);
 
 signals:
     /// Emitted live when a theme is picked, so the window can apply it behind
     /// the still-open dialog.
     void themeChosen(const QString& name);
 
+    /// Emitted when a single colour is chosen on the Colors page: the role's
+    /// id (as in Theme::colorRoles) and the new colour.
+    void colorChosen(const QString& roleId, const QColor& color);
+
+    /// Emitted when "Reset to theme defaults" is pressed on the Colors page.
+    void colorsReset();
+
 private:
     [[nodiscard]] QWidget* buildIdentPage();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme);
+    [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);
 
     /// Cancel undoes a live theme change; OK keeps it.
     void cancel();
@@ -45,6 +63,10 @@ private:
     IdentdStatus status_;
     QStackedWidget* stack_ = nullptr;
     QString initialTheme_;  ///< The theme when the dialog opened, for Cancel.
+
+    /// The Colors page's swatch buttons, keyed by role id, so showThemeColors
+    /// can repaint each without rebuilding the page.
+    QHash<QString, QPushButton*> swatches_;
 
     QLabel* summary_ = nullptr;
     QLabel* detail_ = nullptr;

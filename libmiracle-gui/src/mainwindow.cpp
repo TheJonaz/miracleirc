@@ -198,11 +198,17 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     connect(updateTimer, &QTimer::timeout, this, &MainWindow::checkForUpdate);
     updateTimer->start();
 
-    // The theme chosen last time, restored. A --light/--mirc flag on the
+    // The theme chosen last time, restored — with its saved colour overrides,
+    // which is why this runs even when no theme was ever picked (the default
+    // theme can have been recoloured). A --light/--mirc/--neon flag on the
     // command line still overrides this afterwards, in main().
     QSettings settings;
-    if (settings.contains(QStringLiteral("theme"))) {
-        applyThemeNamed(settings.value(QStringLiteral("theme")).toString());
+    applyThemeNamed(settings.value(QStringLiteral("theme"), themeName_).toString());
+
+    // Certificates the user chose to trust for good, from earlier runs.
+    for (const QString& cert :
+         settings.value(QStringLiteral("security/trustedCertificates")).toStringList()) {
+        trustedCertificates_.insert(cert);
     }
 
     // The last server we connected to, if there is one, so Connect can go
@@ -297,13 +303,7 @@ void MainWindow::buildMenus() {
     QAction* settings = view->addAction(tr("&Settings..."));
     settings->setShortcut(QKeySequence::Preferences);
     settings->setMenuRole(QAction::PreferencesRole);
-    connect(settings, &QAction::triggered, this, [this]() {
-        // Themes live on a tab in here now, not in this menu. The dialog opens
-        // on the current theme and applies a new pick live behind itself.
-        SettingsDialog dialog(this, themeName_);
-        connect(&dialog, &SettingsDialog::themeChosen, this, &MainWindow::applyThemeNamed);
-        dialog.exec();
-    });
+    connect(settings, &QAction::triggered, this, &MainWindow::openSettings);
 
     QMenu* window = menuBar()->addMenu(tr("&Window"));
     connect(window->addAction(tr("&Tile")), &QAction::triggered, mdi_, &QMdiArea::tileSubWindows);
@@ -354,10 +354,7 @@ void MainWindow::buildToolBar() {
     QAction* options = bar->addAction(toolIcon(QStringLiteral("options")),
                                       tr("Options"));
     options->setToolTip(tr("Options"));
-    connect(options, &QAction::triggered, this, [this]() {
-        SettingsDialog dialog(this);
-        dialog.exec();
-    });
+    connect(options, &QAction::triggered, this, &MainWindow::openSettings);
 
     QAction* channels = bar->addAction(toolIcon(QStringLiteral("channels")),
                                        tr("Channel List"));
@@ -463,7 +460,70 @@ Theme MainWindow::themeByName(const QString& name) {
 void MainWindow::applyThemeNamed(const QString& name) {
     themeName_ = name;
     QSettings().setValue(QStringLiteral("theme"), name);
-    setTheme(themeByName(name));
+    setTheme(themeWithOverrides(name));
+}
+
+Theme MainWindow::themeWithOverrides(const QString& name) const {
+    Theme theme = themeByName(name);
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("colors"));
+    settings.beginGroup(name);
+    for (const Theme::ColorRole& role : Theme::colorRoles()) {
+        const QString key = QString::fromLatin1(role.id);
+        if (settings.contains(key)) {
+            const QColor colour = settings.value(key).value<QColor>();
+            if (colour.isValid()) {
+                theme.*(role.member) = colour;
+            }
+        }
+    }
+    settings.endGroup();
+    settings.endGroup();
+    return theme;
+}
+
+void MainWindow::setColorOverride(const QString& roleId, const QColor& color) {
+    const QString key =
+        QStringLiteral("colors/%1/%2").arg(themeName_, roleId);
+    QSettings settings;
+    if (color.isValid()) {
+        settings.setValue(key, color);
+    } else {
+        settings.remove(key);
+    }
+    // Rebuild from the base plus every override, so one changed role is applied
+    // without disturbing the others.
+    setTheme(themeWithOverrides(themeName_));
+}
+
+void MainWindow::resetThemeColors() {
+    QSettings settings;
+    settings.remove(QStringLiteral("colors/%1").arg(themeName_));
+    setTheme(themeWithOverrides(themeName_));
+}
+
+void MainWindow::openSettings() {
+    SettingsDialog dialog(this, themeName_, theme_);
+
+    // A theme pick, a colour tweak and a reset all apply live behind the still
+    // open dialog; after each, the Colors swatches are repainted so they keep
+    // matching what is on screen. Both entry points — menu and toolbar — come
+    // through here, so the wiring cannot be forgotten on one of them.
+    connect(&dialog, &SettingsDialog::themeChosen, this, [this, &dialog](const QString& name) {
+        applyThemeNamed(name);
+        dialog.showThemeColors(theme_);
+    });
+    connect(&dialog, &SettingsDialog::colorChosen, this,
+            [this, &dialog](const QString& roleId, const QColor& color) {
+                setColorOverride(roleId, color);
+                dialog.showThemeColors(theme_);
+            });
+    connect(&dialog, &SettingsDialog::colorsReset, this, [this, &dialog]() {
+        resetThemeColors();
+        dialog.showThemeColors(theme_);
+    });
+
+    dialog.exec();
 }
 
 void MainWindow::setTheme(Theme theme) {
@@ -1847,6 +1907,12 @@ void MainWindow::saveOpenNetworks() {
         settings.setValue(QStringLiteral("host"), server->host);
         settings.setValue(QStringLiteral("port"), server->port);
         settings.setValue(QStringLiteral("tls"), server->tls);
+        // The server password, so a reconnect to a bouncer or a locked server
+        // authenticates on its own next launch. Stored in the clear, like every
+        // other setting here — the same trust the whole config file already
+        // asks for; a keyring is a later refinement.
+        settings.setValue(QStringLiteral("password"),
+                          qs(server->session().config().password));
         QStringList channels;
         for (const Channel& channel : server->session().network().channels()) {
             channels.append(qs(channel.name()));
@@ -1863,6 +1929,7 @@ void MainWindow::restoreOpenNetworks() {
         QString host;
         std::uint16_t port = 6697;
         bool tls = true;
+        QString password;
         QStringList channels;
     };
     std::vector<Saved> saved;
@@ -1878,6 +1945,7 @@ void MainWindow::restoreOpenNetworks() {
         s.port = static_cast<std::uint16_t>(
             settings.value(QStringLiteral("port"), 6697).toUInt());
         s.tls = settings.value(QStringLiteral("tls"), true).toBool();
+        s.password = settings.value(QStringLiteral("password")).toString();
         s.channels = settings.value(QStringLiteral("channels")).toStringList();
         saved.push_back(std::move(s));
     }
@@ -1905,14 +1973,22 @@ void MainWindow::restoreOpenNetworks() {
     baseConfig.alternativeNicks =
         savedAlt.isEmpty() ? std::vector<std::string>{}
                            : std::vector<std::string>{savedAlt.toStdString()};
-    servers_.front()->session().setConfig(baseConfig);
 
     for (std::size_t i = 0; i < saved.size(); ++i) {
         const Saved& s = saved[i];
+        // Each network dials with the shared identity but its own password.
+        SessionConfig cfg = baseConfig;
+        cfg.password = s.password.toStdString();
+
         // The first saved network reuses the network the window opened with;
         // the rest each get a fresh one.
-        ServerConnection* server =
-            (i == 0) ? servers_.front().get() : addServer(baseConfig, s.host);
+        ServerConnection* server;
+        if (i == 0) {
+            server = servers_.front().get();
+            server->session().setConfig(cfg);
+        } else {
+            server = addServer(cfg, s.host);
+        }
         server->pendingJoins += s.channels;
         active_ = server;
         connectToServer(s.host, s.port, s.tls);
@@ -1983,24 +2059,43 @@ bool MainWindow::confirmCertificate(const QString& host, const QList<QSslError>&
                               "server's identity is unconfirmed."));
     box.setDetailedText(details.join(QLatin1Char('\n')));
 
-    QPushButton* trust = box.addButton(tr("Trust"), QMessageBox::AcceptRole);
+    // "Always" remembers this exact certificate across runs; "Once" trusts it
+    // only until the client closes. Both are accept; refusing is the default,
+    // so an accidental Return cannot accept a certificate the user has not read.
+    QPushButton* always = box.addButton(tr("Always trust"), QMessageBox::AcceptRole);
+    QPushButton* once = box.addButton(tr("Trust once"), QMessageBox::AcceptRole);
     QPushButton* reject = box.addButton(tr("Don't trust"), QMessageBox::RejectRole);
-    // Refusing is the default: an accidental Return must not accept a
-    // certificate the user has not read.
     box.setDefaultButton(reject);
     box.setEscapeButton(reject);
     box.exec();
 
-    if (box.clickedButton() != trust) {
+    QAbstractButton* clicked = box.clickedButton();
+    if (clicked != always && clicked != once) {
         appendTo(kStatusKey, LineKind::Error, QString(),
                  tr("Certificate for %1 not trusted.").arg(host));
         return false;
     }
 
     trustedCertificates_.insert(key);
-    appendTo(kStatusKey, LineKind::Server, QString(),
-             tr("Trusting the certificate for %1 (SHA-256 %2) for this session.")
-                 .arg(host, digest));
+    if (clicked == always) {
+        // Persisted keyed by host and digest, so the next run trusts this same
+        // certificate silently — but a different certificate from the same host
+        // is still a fresh question.
+        QSettings settings;
+        QStringList stored =
+            settings.value(QStringLiteral("security/trustedCertificates")).toStringList();
+        if (!stored.contains(key)) {
+            stored.append(key);
+            settings.setValue(QStringLiteral("security/trustedCertificates"), stored);
+        }
+        appendTo(kStatusKey, LineKind::Server, QString(),
+                 tr("Always trusting the certificate for %1 (SHA-256 %2).")
+                     .arg(host, digest));
+    } else {
+        appendTo(kStatusKey, LineKind::Server, QString(),
+                 tr("Trusting the certificate for %1 (SHA-256 %2) for this session.")
+                     .arg(host, digest));
+    }
     return true;
 }
 
@@ -2021,6 +2116,9 @@ void MainWindow::showConnectDialog() {
         settings.value(QStringLiteral("identity/user"), qs(cfg.user)).toString());
     dialog.setServerHistory(settings.value(QStringLiteral("server/history")).toStringList());
     dialog.setServer(lastHost_, lastPort_, lastUseTls_);
+    // The password of the network being edited, so reconnecting to a bouncer
+    // does not mean retyping it. Split back into login and password fields.
+    dialog.setServerPassword(qs(cfg.password));
     // Default to a new network when the current one is already busy, so a
     // second Connect does the natural thing without a tick; on a free window
     // it stays off and Connect fills the window you are in.
@@ -2043,6 +2141,8 @@ void MainWindow::showConnectDialog() {
     next.alternativeNicks = dialog.alternative().isEmpty()
                                 ? std::vector<std::string>{}
                                 : std::vector<std::string>{dialog.alternative().toStdString()};
+    // Sent as PASS on registration — empty when both password fields are blank.
+    next.password = dialog.serverPassword().toStdString();
 
     settings.setValue(QStringLiteral("identity/nick"), dialog.nick());
     settings.setValue(QStringLiteral("identity/alt"), dialog.alternative());

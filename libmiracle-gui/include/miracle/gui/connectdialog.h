@@ -43,6 +43,17 @@ public:
     void setIdentity(const QString& nick, const QString& alternative,
                      const QString& realName, const QString& user);
 
+    /// The server password to send as PASS, in the form locked servers and
+    /// bouncers expect: just the password when there is no login, or
+    /// "login:password" when there is — which is how ZNC takes its user and
+    /// password (and "user/network:password" for a specific network).
+    /// Empty when both fields are blank, so no PASS is sent.
+    [[nodiscard]] QString serverPassword() const;
+
+    /// Fills the login and password fields from a stored "login:password" (or
+    /// bare password), splitting on the first colon.
+    void setServerPassword(const QString& combined);
+
     // --- server ---
     [[nodiscard]] QString host() const;
     [[nodiscard]] std::uint16_t port() const;
@@ -74,6 +85,8 @@ private:
     QLineEdit* alt_ = nullptr;
     QLineEdit* name_ = nullptr;
     QLineEdit* email_ = nullptr;
+    QLineEdit* login_ = nullptr;     ///< Optional account/user, e.g. a ZNC user.
+    QLineEdit* password_ = nullptr;  ///< Server/bouncer password (masked).
     QComboBox* server_ = nullptr;
     QSpinBox* port_ = nullptr;
     QCheckBox* ssl_ = nullptr;

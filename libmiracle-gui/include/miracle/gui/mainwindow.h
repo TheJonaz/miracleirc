@@ -228,6 +228,24 @@ private:
     void showHelp(const QString& target);
     void showConnectDialog();
 
+    /// Opens the Options dialog, wired so that a theme pick and any colour
+    /// tweak apply live behind it. The one entry point the menu and the
+    /// toolbar both use, so neither can forget to connect a signal.
+    void openSettings();
+
+    /// The named theme with the user's saved per-colour overrides laid on top.
+    /// A theme is a starting point; the Colors page lets a role be nudged from
+    /// there, and the tweak is remembered against that theme's name.
+    [[nodiscard]] Theme themeWithOverrides(const QString& name) const;
+
+    /// Saves one colour override for the current theme and reapplies, so the
+    /// change shows at once. An invalid colour clears that role's override.
+    void setColorOverride(const QString& roleId, const QColor& color);
+
+    /// Forgets every colour override for the current theme, putting it back to
+    /// how it ships.
+    void resetThemeColors();
+
     /// Checks the CDN for a newer build. Called a few seconds after startup
     /// and never blocks; the reply arrives on a signal.
     void checkForUpdate();

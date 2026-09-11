@@ -391,7 +391,25 @@ void ChatView::paintEvent(QPaintEvent* event) {
             }
         }
 
-        layout->draw(&painter, QPointF(kMarginLeft, y - scroll), selections);
+        const QPointF origin(kMarginLeft, y - scroll);
+
+        // The neon bloom: the line is drawn a few times, nudged a pixel each
+        // way at low opacity, before the crisp pass on top. Each glyph keeps
+        // its own colour, so the halo is coloured — cyan under a cyan nick,
+        // white under white text — which is what reads as glow. Skipped
+        // entirely for the flat themes, so they pay nothing for it.
+        if (theme_.glow) {
+            static const QPointF offsets[] = {
+                {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}};
+            painter.save();
+            painter.setOpacity(0.28);
+            for (const QPointF& offset : offsets) {
+                layout->draw(&painter, origin + offset, {});
+            }
+            painter.restore();
+        }
+
+        layout->draw(&painter, origin, selections);
         y += height;
     }
 }

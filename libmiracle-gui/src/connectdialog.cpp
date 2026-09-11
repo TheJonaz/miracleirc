@@ -28,6 +28,12 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     email_ = new QLineEdit(this);
     email_->setPlaceholderText(tr("(optional)"));
 
+    login_ = new QLineEdit(this);
+    login_->setPlaceholderText(tr("(optional, e.g. ZNC user)"));
+    password_ = new QLineEdit(this);
+    password_->setEchoMode(QLineEdit::Password);
+    password_->setPlaceholderText(tr("(optional)"));
+
     server_ = new QComboBox(this);
     server_->setEditable(true);
     server_->setInsertPolicy(QComboBox::NoInsert);
@@ -63,6 +69,8 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     form->addRow(tr("Email:"), email_);
     form->addRow(tr("Server:"), server_);
     form->addRow(tr("Port:"), portRow);
+    form->addRow(tr("Login:"), login_);
+    form->addRow(tr("Password:"), password_);
 
     auto* connectBtn = new QPushButton(tr("Connect"), this);
     connectBtn->setDefault(true);
@@ -159,6 +167,29 @@ void ConnectDialog::setIdentity(const QString& nick, const QString& alternative,
     alt_->setText(alternative);
     name_->setText(realName);
     email_->setText(user);
+}
+
+QString ConnectDialog::serverPassword() const {
+    const QString login = login_->text().trimmed();
+    const QString password = password_->text();  // never trimmed: a password is literal
+    if (login.isEmpty()) {
+        return password;
+    }
+    if (password.isEmpty()) {
+        return login;  // a login with no password is unusual, but pass it through as-is
+    }
+    return login + QLatin1Char(':') + password;
+}
+
+void ConnectDialog::setServerPassword(const QString& combined) {
+    const int colon = combined.indexOf(QLatin1Char(':'));
+    if (colon < 0) {
+        login_->clear();
+        password_->setText(combined);
+    } else {
+        login_->setText(combined.left(colon));
+        password_->setText(combined.mid(colon + 1));
+    }
 }
 
 QString ConnectDialog::host() const {

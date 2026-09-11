@@ -2,8 +2,11 @@
 
 #include "miracle/gui/settingsdialog.h"
 
+#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDesktopServices>
+#include <QFrame>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -11,6 +14,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QUrl>
@@ -18,15 +22,18 @@
 
 namespace miracle::gui {
 
-SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme)
+SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
+                               const Theme& themeColors)
     : QDialog(parent), initialTheme_(currentTheme) {
     setWindowTitle(tr("Settings"));
 
     // The pages, in a stack the category tree switches between.
     stack_ = new QStackedWidget(this);
     QWidget* themesPage = buildThemesPage(currentTheme);
+    QWidget* colorsPage = buildColorsPage(themeColors);
     QWidget* identPage = buildIdentPage();
     stack_->addWidget(themesPage);
+    stack_->addWidget(colorsPage);
     stack_->addWidget(identPage);
 
     // The category tree on the left, grouped the way mIRC groups these: the
@@ -44,6 +51,8 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme)
     auto* displayNode = new QTreeWidgetItem(tree, {tr("Display")});
     auto* themesItem = new QTreeWidgetItem(displayNode, {tr("Themes")});
     themesItem->setData(0, Qt::UserRole, stack_->indexOf(themesPage));
+    auto* colorsItem = new QTreeWidgetItem(displayNode, {tr("Colours")});
+    colorsItem->setData(0, Qt::UserRole, stack_->indexOf(colorsPage));
 
     tree->expandAll();
     connect(tree, &QTreeWidget::currentItemChanged, this,
@@ -142,6 +151,74 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
     layout->addWidget(group);
     layout->addStretch();
     return page;
+}
+
+QWidget* SettingsDialog::buildColorsPage(const Theme& theme) {
+    // mIRC lets you override its palette while a theme is chosen; this is the
+    // same idea — every role of the current theme, each with a swatch that
+    // opens a colour picker. The change is saved against the theme's name, so
+    // switching themes and coming back keeps the tweaks.
+    auto* page = new QWidget(this);
+    auto* outer = new QVBoxLayout(page);
+
+    auto* blurb = new QLabel(
+        tr("Fine-tune any colour of the chosen theme. Each theme keeps its own "
+           "changes; Reset puts the current theme back to how it ships."),
+        page);
+    blurb->setWordWrap(true);
+    outer->addWidget(blurb);
+
+    // The list can be taller than the dialog, so it scrolls.
+    auto* scroll = new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* grid = new QWidget(scroll);
+    auto* gridLayout = new QGridLayout(grid);
+    gridLayout->setColumnStretch(0, 1);
+
+    int row = 0;
+    for (const Theme::ColorRole& role : Theme::colorRoles()) {
+        const QString id = QString::fromLatin1(role.id);
+        auto* label = new QLabel(QString::fromUtf8(role.label), grid);
+        auto* swatch = new QPushButton(grid);
+        swatch->setFixedSize(64, 22);
+        swatch->setCursor(Qt::PointingHandCursor);
+        swatch->setToolTip(tr("Click to change"));
+        swatches_.insert(id, swatch);
+        connect(swatch, &QPushButton::clicked, this, [this, id, swatch]() {
+            const QColor current = swatch->property("swatchColor").value<QColor>();
+            const QColor picked = QColorDialog::getColor(current, this, tr("Choose colour"));
+            if (picked.isValid()) {
+                emit colorChosen(id, picked);
+            }
+        });
+        gridLayout->addWidget(label, row, 0);
+        gridLayout->addWidget(swatch, row, 1);
+        ++row;
+    }
+    scroll->setWidget(grid);
+    outer->addWidget(scroll, 1);
+
+    auto* reset = new QPushButton(tr("Reset to theme defaults"), page);
+    connect(reset, &QPushButton::clicked, this, [this]() { emit colorsReset(); });
+    outer->addWidget(reset, 0, Qt::AlignLeft);
+
+    showThemeColors(theme);
+    return page;
+}
+
+void SettingsDialog::showThemeColors(const Theme& theme) {
+    for (const Theme::ColorRole& role : Theme::colorRoles()) {
+        QPushButton* swatch = swatches_.value(QString::fromLatin1(role.id), nullptr);
+        if (swatch == nullptr) {
+            continue;
+        }
+        const QColor colour = theme.*(role.member);
+        swatch->setProperty("swatchColor", colour);
+        swatch->setStyleSheet(
+            QStringLiteral("QPushButton { background-color: %1; border: 1px solid #888888; }")
+                .arg(colour.name()));
+    }
 }
 
 QWidget* SettingsDialog::buildIdentPage() {

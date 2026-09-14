@@ -58,7 +58,10 @@ void NickListView::setUsers(const std::vector<User>& users, const PrefixMap& pre
         // op and halfop (o, h) are green; voice (v) is blue; a plain member
         // takes the window's own foreground, which is black in the mIRC
         // theme — the "not op, not voice" case.
-        QColor colour = theme_.foreground;
+        // A plain member takes their own per-nick colour when the theme has a
+        // palette (NorthernIRC), otherwise the window foreground. Rank still
+        // wins below: an op is gold, voice green, whatever their nick hashes to.
+        QColor colour = theme_.nickPalette.isEmpty() ? theme_.foreground : theme_.nickColor(nick);
         if (highest != '\0') {
             switch (prefixes.modeForPrefix(highest)) {
                 case 'q':

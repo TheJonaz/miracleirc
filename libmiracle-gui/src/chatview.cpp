@@ -179,8 +179,14 @@ void ChatView::buildEntry(Entry& entry) const {
                                            QStringLiteral("> ")
                                      : line.source + QLatin1Char(' ');
         QTextCharFormat format;
-        format.setForeground(line.kind == LineKind::OwnMessage ? theme_.ownNick
-                                                               : theme_.otherNick);
+        // With a nick palette (as NorthernIRC has), everyone — including you —
+        // is coloured by their own name, so a conversation is a scatter of
+        // stable per-person colours. Without one, the flat own/other split.
+        const QColor nickColour =
+            theme_.nickPalette.isEmpty()
+                ? (line.kind == LineKind::OwnMessage ? theme_.ownNick : theme_.otherNick)
+                : theme_.nickColor(line.source);
+        format.setForeground(nickColour);
         addFormat(static_cast<int>(text.size()), static_cast<int>(shown.size()) - 1, format);
         text += shown;
     }

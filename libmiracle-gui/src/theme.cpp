@@ -4,6 +4,8 @@
 
 #include <QFontDatabase>
 
+#include <cstdint>
+
 namespace miracle::gui {
 namespace {
 
@@ -63,6 +65,19 @@ const std::vector<Theme::ColorRole>& Theme::colorRoles() {
         {"mode", "Mode / nick change", &Theme::mode},
     };
     return roles;
+}
+
+QColor Theme::nickColor(const QString& nick) const {
+    if (nickPalette.isEmpty() || nick.isEmpty()) {
+        return otherNick;
+    }
+    // A small stable hash over the case-folded nick, so the colour survives a
+    // /nick that only changes case and does not depend on Qt's qHash seed.
+    std::uint32_t hash = 2166136261U;  // FNV-1a
+    for (const QChar ch : nick.toCaseFolded()) {
+        hash = (hash ^ ch.unicode()) * 16777619U;
+    }
+    return nickPalette.at(static_cast<int>(hash % static_cast<std::uint32_t>(nickPalette.size())));
 }
 
 QColor Theme::resolve(const Color& color, bool isBackground) const {
@@ -200,38 +215,46 @@ Theme Theme::mirc() {
     return theme;
 }
 
-Theme Theme::neon() {
-    // Neon blue and bright white, in the airier key of TabDesk: the ground is
-    // a lifted navy — deep enough that the accents still read as lit, but well
-    // clear of the near-black it used to be — and the blues are lighter and
-    // more luminous. The neon comes from the saturated accents on the dark
-    // ground, not from a bloom: a per-glyph glow redrew the text and fuzzed it,
-    // so it is off (theme.glow) in favour of crisp, readable text. The accents
-    // are rationed: cyan for links and your own voice, a light sky blue for
-    // other people, a single violet for the things that should jump (actions,
-    // operators), and warm amber and pink kept for notices and errors so an
-    // alarm still stands out of the wash of blue.
+Theme Theme::northern() {
+    // Sampled from the NorthernIRC web client (irc.thern.io): a dark navy
+    // ground with light blue-white text. Ops wear a gold '@' and voice a green
+    // '+', and each nick carries its own colour out of a bright blue/pink/
+    // purple set — so a conversation is a scatter of stable per-person colours
+    // rather than one flat nick colour.
     Theme theme;
-    theme.background = QColor(0x1C, 0x30, 0x52);  // lifted navy — lighter, bluer
-    theme.foreground = QColor(0xEA, 0xF2, 0xFF);  // bright airy white-blue
-    theme.dim        = QColor(0x8B, 0xA2, 0xC8);  // light steel blue: timestamps
-    theme.selection  = QColor(0x2C, 0x53, 0x8C);  // a lit navy block
+    theme.background = QColor(0x1A, 0x2A, 0x40);  // dark navy chat ground
+    theme.foreground = QColor(0xD8, 0xE2, 0xEC);  // light blue-white text
+    theme.dim        = QColor(0x6B, 0x7A, 0x90);  // muted steel blue: timestamps
+    theme.selection  = QColor(0x2A, 0x4F, 0x76);  // the lit active-row blue
     theme.selectionText = QColor(0xF3, 0xF8, 0xFF);
-    theme.link       = QColor(0x5A, 0xD8, 0xFF);  // light cyan
-    theme.ownNick    = QColor(0x5C, 0xE2, 0xFF);  // light cyan: you
-    theme.otherNick  = QColor(0x8B, 0xBE, 0xFF);  // light sky blue: others
-    theme.nickOp     = QColor(0x53, 0xE8, 0xC8);  // light teal: op
-    theme.nickVoice  = QColor(0xA6, 0xC8, 0xFF);  // pale blue: voice
-    theme.nickOper   = QColor(0xC4, 0x92, 0xFF);  // light violet: owner/admin
-    theme.join       = QColor(0x5E, 0xE8, 0xB4);  // light mint
-    theme.part       = QColor(0xFF, 0x93, 0xAB);  // light rose
-    theme.notice     = QColor(0xFF, 0xD1, 0x76);  // light amber
-    theme.error      = QColor(0xFF, 0x72, 0x8B);  // light hot pink
-    theme.server     = QColor(0xAC, 0xC8, 0xF0);  // light steel blue: numerics
-    theme.action     = QColor(0xC4, 0x92, 0xFF);  // light violet: /me
-    theme.mode       = QColor(0x96, 0xE6, 0xFF);  // light cyan: mode changes
+    theme.link       = QColor(0x60, 0xBA, 0xF0);  // the accent/Send blue
+    theme.ownNick    = QColor(0xD8, 0xE2, 0xEC);  // per-nick hashing overrides this
+    theme.otherNick  = QColor(0xD8, 0xE2, 0xEC);
+    theme.nickOp     = QColor(0xF5, 0xC5, 0x42);  // gold: the @ of an op
+    theme.nickVoice  = QColor(0x6C, 0xB8, 0x7A);  // green: the + of voice
+    theme.nickOper   = QColor(0xB6, 0x8C, 0xF0);  // purple: owner/admin
+    theme.join       = QColor(0x57, 0x97, 0x6B);  // green
+    theme.part       = QColor(0xC0, 0x6E, 0x7A);  // muted red
+    theme.notice     = QColor(0xF5, 0xC5, 0x42);  // gold
+    theme.error      = QColor(0xF7, 0x6E, 0x6E);  // soft red
+    theme.server     = QColor(0x8F, 0xA8, 0xC8);  // steel blue: numerics/info
+    theme.action     = QColor(0xC6, 0x78, 0xDD);  // purple
+    theme.mode       = QColor(0x8F, 0xA8, 0xC8);  // steel blue
+    // The per-nick set: the four sampled from NorthernIRC plus a few more in
+    // the same key, all legible on the navy ground.
+    theme.nickPalette = {
+        QColor(0x7A, 0xA2, 0xF7),  // blue (zerolux)
+        QColor(0xC6, 0x78, 0xDD),  // purple (santo)
+        QColor(0xFF, 0x79, 0xC6),  // pink (art0ne)
+        QColor(0xF7, 0x8F, 0xB3),  // rose (ramses)
+        QColor(0x56, 0xC7, 0xB0),  // teal
+        QColor(0x98, 0xC3, 0x79),  // green
+        QColor(0xE5, 0xC0, 0x7B),  // amber
+        QColor(0x61, 0xAF, 0xEF),  // sky blue
+        QColor(0xBB, 0x9A, 0xF7),  // lavender
+        QColor(0xE0, 0x6C, 0x9F),  // magenta
+    };
     theme.font = defaultChatFont();
-    theme.glow = false;  // crisp text; the neon reads from the colours, not a bloom
     return theme;
 }
 

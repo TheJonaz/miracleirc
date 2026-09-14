@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QIcon>
+#include <QStyleFactory>
 
 #include <utility>
 
@@ -14,6 +15,12 @@
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    // Fusion honours an application palette on every platform, which is what
+    // lets a theme colour the whole window — menus, toolbar, dialogs and all —
+    // rather than only the widgets that paint themselves.
+    if (QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion"))) {
+        QApplication::setStyle(fusion);
+    }
     QApplication::setApplicationName(QStringLiteral("MiracleIRC"));
     QApplication::setApplicationVersion(QString::fromUtf8(miracle::kVersionFull.data()));
     QApplication::setOrganizationName(QStringLiteral("MiracleIRC"));
@@ -48,8 +55,8 @@ int main(int argc, char** argv) {
                                          QStringLiteral("Start with the light theme."));
     const QCommandLineOption mircOption(QStringLiteral("mirc"),
                                         QStringLiteral("Start with the mIRC theme."));
-    const QCommandLineOption neonOption(QStringLiteral("neon"),
-                                        QStringLiteral("Start with the neon theme."));
+    const QCommandLineOption northernOption(QStringLiteral("northern"),
+                                            QStringLiteral("Start with the NorthernIRC theme."));
 
     parser.addOption(portOption);
     parser.addOption(nickOption);
@@ -58,7 +65,7 @@ int main(int argc, char** argv) {
     parser.addOption(insecureOption);
     parser.addOption(lightOption);
     parser.addOption(mircOption);
-    parser.addOption(neonOption);
+    parser.addOption(northernOption);
     parser.process(app);
 
     miracle::SessionConfig config;
@@ -86,8 +93,8 @@ int main(int argc, char** argv) {
     if (parser.isSet(mircOption)) {
         window.applyThemeNamed(QStringLiteral("mirc"));
     }
-    if (parser.isSet(neonOption)) {
-        window.applyThemeNamed(QStringLiteral("neon"));
+    if (parser.isSet(northernOption)) {
+        window.applyThemeNamed(QStringLiteral("northern"));
     }
     if (!parser.value(channelOption).isEmpty()) {
         window.autoJoin(parser.value(channelOption));

@@ -4,6 +4,8 @@
 
 #include <QColor>
 #include <QFont>
+#include <QString>
+#include <QVector>
 
 #include <vector>
 
@@ -62,10 +64,20 @@ struct Theme {
 
     QFont font;
 
-    /// A soft neon bloom behind the text: the chat view redraws each line
-    /// offset at low opacity, so every glyph gets a faint halo in its own
-    /// colour. Off for the flat themes; on for Neon, where it is the point.
+    /// A soft neon bloom behind the text (retired — it blurred the text; kept
+    /// as a switch in case a non-blurring glow is built later). Off everywhere.
     bool glow = false;
+
+    /// Per-nick colours. When non-empty, a nick in a message — and a plain
+    /// member in the list — is coloured by hashing it into this palette, so
+    /// each person keeps a stable colour of their own (as NorthernIRC does).
+    /// Empty means the flat behaviour: everyone in `otherNick`.
+    QVector<QColor> nickPalette;
+
+    /// The colour for `nick`: a stable pick from `nickPalette` when there is
+    /// one, otherwise `otherNick`. The hash folds case so a nick keeps its
+    /// colour through a case change.
+    [[nodiscard]] QColor nickColor(const QString& nick) const;
 
     /// Resolves a wire colour against this theme, substituting the theme's
     /// own foreground or background where the text asked for the default.
@@ -82,10 +94,10 @@ struct Theme {
     /// from the standard sixteen rather than chosen freely.
     [[nodiscard]] static Theme mirc();
 
-    /// Neon: bright white on deep midnight blue, with electric cyan and violet
-    /// accents. The body text stays crisp and readable; the glow is spent on
-    /// nicks, links and events, not on what you actually read.
-    [[nodiscard]] static Theme neon();
+    /// NorthernIRC: the palette of the NorthernIRC web client — a dark navy
+    /// ground with light text, gold ops (@), green voice (+), and per-nick
+    /// colours in a bright blue/pink/purple set.
+    [[nodiscard]] static Theme northern();
 
     /// One editable colour of a theme: a stable id to save it under, a label a
     /// person reads, and the member it addresses. The Colors options page and

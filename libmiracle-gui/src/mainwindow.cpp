@@ -356,7 +356,7 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
 
     // The theme chosen last time, restored — with its saved colour overrides,
     // which is why this runs even when no theme was ever picked (the default
-    // theme can have been recoloured). A --light/--mirc/--neon flag on the
+    // theme can have been recoloured). A --light/--mirc/--northern flag on the
     // command line still overrides this afterwards, in main().
     QSettings settings;
     applyThemeNamed(settings.value(QStringLiteral("theme"), themeName_).toString());
@@ -646,16 +646,20 @@ Theme MainWindow::themeByName(const QString& name) {
     if (name == QStringLiteral("mirc")) {
         return Theme::mirc();
     }
-    if (name == QStringLiteral("neon")) {
-        return Theme::neon();
+    // "neon" is retired; anyone still on it lands on NorthernIRC, which
+    // replaced it.
+    if (name == QStringLiteral("northern") || name == QStringLiteral("neon")) {
+        return Theme::northern();
     }
     return Theme::dark();
 }
 
 void MainWindow::applyThemeNamed(const QString& name) {
-    themeName_ = name;
-    QSettings().setValue(QStringLiteral("theme"), name);
-    setTheme(themeWithOverrides(name));
+    // Migrate the retired "neon" name to its replacement so a saved selection
+    // carries over rather than falling back to dark.
+    themeName_ = name == QStringLiteral("neon") ? QStringLiteral("northern") : name;
+    QSettings().setValue(QStringLiteral("theme"), themeName_);
+    setTheme(themeWithOverrides(themeName_));
 }
 
 Theme MainWindow::themeWithOverrides(const QString& name) const {
@@ -727,13 +731,44 @@ void MainWindow::setTheme(Theme theme) {
         window->setTheme(theme_);
     }
 
-    QPalette palette = tree_->palette();
-    palette.setColor(QPalette::Base, theme_.background);
-    palette.setColor(QPalette::Text, theme_.foreground);
-    tree_->setPalette(palette);
+    // The whole application takes the theme's colours, not just the chat
+    // windows: menus, toolbar, dialogs, the member list and the status bar all
+    // follow. Applied to the application palette (the app runs the Fusion
+    // style, which honours it fully), so every widget and dialog inherits it.
+    const QColor& bg = theme_.background;
+    const QColor& fg = theme_.foreground;
+    const bool dark = bg.lightness() < 128;
+    const QColor panel = dark ? bg.lighter(120) : bg.darker(106);
+    const QColor disabled = theme_.dim;
+
+    QPalette palette;
+    palette.setColor(QPalette::Window, bg);
+    palette.setColor(QPalette::WindowText, fg);
+    palette.setColor(QPalette::Base, bg);
+    palette.setColor(QPalette::AlternateBase, panel);
+    palette.setColor(QPalette::Text, fg);
+    palette.setColor(QPalette::Button, panel);
+    palette.setColor(QPalette::ButtonText, fg);
+    palette.setColor(QPalette::BrightText, Qt::white);
+    palette.setColor(QPalette::ToolTipBase, panel);
+    palette.setColor(QPalette::ToolTipText, fg);
+    palette.setColor(QPalette::PlaceholderText, theme_.dim);
+    palette.setColor(QPalette::Link, theme_.link);
+    palette.setColor(QPalette::Highlight, theme_.selection);
+    palette.setColor(QPalette::HighlightedText, theme_.selectionText);
+    palette.setColor(QPalette::Disabled, QPalette::Text, disabled);
+    palette.setColor(QPalette::Disabled, QPalette::WindowText, disabled);
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled);
+    QApplication::setPalette(palette);
+    setPalette(palette);
+
+    QPalette treePalette = palette;
+    treePalette.setColor(QPalette::Base, bg);
+    treePalette.setColor(QPalette::Text, fg);
+    tree_->setPalette(treePalette);
     tree_->setFont(theme_.font);
 
-    mdi_->setBackground(QBrush(theme_.background.darker(115)));
+    mdi_->setBackground(QBrush(dark ? bg.darker(115) : bg.darker(103)));
     refreshTree();
 }
 

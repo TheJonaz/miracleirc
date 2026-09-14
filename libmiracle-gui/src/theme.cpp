@@ -204,12 +204,13 @@ Theme Theme::neon() {
     // Neon blue and bright white, in the airier key of TabDesk: the ground is
     // a lifted navy — deep enough that the accents still read as lit, but well
     // clear of the near-black it used to be — and the blues are lighter and
-    // more luminous. A soft bloom (theme.glow) does the rest, giving every
-    // glyph a faint halo in its own colour. The accents are rationed: cyan for
-    // links and your own voice, a light sky blue for other people, a single
-    // violet for the things that should jump (actions, operators), and warm
-    // amber and pink kept for notices and errors so an alarm still stands out
-    // of the wash of blue.
+    // more luminous. The neon comes from the saturated accents on the dark
+    // ground, not from a bloom: a per-glyph glow redrew the text and fuzzed it,
+    // so it is off (theme.glow) in favour of crisp, readable text. The accents
+    // are rationed: cyan for links and your own voice, a light sky blue for
+    // other people, a single violet for the things that should jump (actions,
+    // operators), and warm amber and pink kept for notices and errors so an
+    // alarm still stands out of the wash of blue.
     Theme theme;
     theme.background = QColor(0x1C, 0x30, 0x52);  // lifted navy — lighter, bluer
     theme.foreground = QColor(0xEA, 0xF2, 0xFF);  // bright airy white-blue
@@ -230,7 +231,7 @@ Theme Theme::neon() {
     theme.action     = QColor(0xC4, 0x92, 0xFF);  // light violet: /me
     theme.mode       = QColor(0x96, 0xE6, 0xFF);  // light cyan: mode changes
     theme.font = defaultChatFont();
-    theme.glow = true;  // the soft bloom that makes the accents read as neon
+    theme.glow = false;  // crisp text; the neon reads from the colours, not a bloom
     return theme;
 }
 

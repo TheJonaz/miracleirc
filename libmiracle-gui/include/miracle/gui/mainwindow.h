@@ -282,6 +282,11 @@ private:
     /// how it ships.
     void resetThemeColors();
 
+    /// Applies the panel opacity to the tree, the MDI area and every chat
+    /// window's panels, leaving the menu, toolbar and status bar solid. Below
+    /// 100 the window is translucent and the desktop shows through the panels.
+    void applyPanelOpacity();
+
     /// Checks the CDN for a newer build. Called a few seconds after startup
     /// and never blocks; the reply arrives on a signal.
     void checkForUpdate();
@@ -374,6 +379,7 @@ private:
 
     Theme theme_;
     QString themeName_ = QStringLiteral("dark");
+    int panelOpacity_ = 100;  ///< Panel translucency percent; 100 = solid.
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;
     bool quitting_ = false;

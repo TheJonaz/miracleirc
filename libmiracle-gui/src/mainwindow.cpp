@@ -254,6 +254,14 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     setWindowTitle(tr("MiracleIRC"));
     resize(1100, 720);
 
+    // The window is composited with an alpha channel so the panels can be made
+    // translucent (Settings → General). Set before the window is shown, which
+    // is why it lives here; at 100% opacity every panel paints solid, so the
+    // window still looks opaque. The menu, toolbar and status bar always paint
+    // their own solid backgrounds and stay solid regardless.
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    panelOpacity_ = QSettings().value(QStringLiteral("panels/opacity"), 100).toInt();
+
     mdi_ = new QMdiArea(this);
     mdi_->setViewMode(QMdiArea::SubWindowView);
     mdi_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -721,6 +729,10 @@ void MainWindow::openSettings() {
         resetThemeColors();
         dialog.showThemeColors(theme_);
     });
+    connect(&dialog, &SettingsDialog::opacityChanged, this, [this](int percent) {
+        panelOpacity_ = percent;
+        applyPanelOpacity();
+    });
 
     dialog.exec();
 }
@@ -770,6 +782,40 @@ void MainWindow::setTheme(Theme theme) {
 
     mdi_->setBackground(QBrush(dark ? bg.darker(115) : bg.darker(103)));
     refreshTree();
+
+    // A theme change repaints the tree and MDI opaque; put the translucency
+    // back on top.
+    applyPanelOpacity();
+}
+
+void MainWindow::applyPanelOpacity() {
+    const int alpha = panelOpacity_ * 255 / 100;
+
+    // The server list.
+    QPalette treePalette = tree_->palette();
+    QColor treeBase = treePalette.color(QPalette::Base);
+    treeBase.setAlpha(alpha);
+    treePalette.setColor(QPalette::Base, treeBase);
+    tree_->setPalette(treePalette);
+    tree_->viewport()->setAttribute(Qt::WA_OpaquePaintEvent, alpha >= 255);
+    tree_->viewport()->setAutoFillBackground(alpha >= 255);
+
+    // The empty MDI backdrop behind the windows.
+    QColor mdiColor = theme_.background.darker(theme_.background.lightness() < 128 ? 115 : 103);
+    mdiColor.setAlpha(alpha);
+    mdi_->setBackground(QBrush(mdiColor));
+
+    // Each window's scrollback, edit box and member list.
+    for (ChatWindow* window : windows_) {
+        window->setPanelOpacity(panelOpacity_);
+    }
+
+    // The central area must not paint an opaque backdrop of its own, or the
+    // translucent panels would sit on solid colour rather than the desktop.
+    if (auto* central = centralWidget()) {
+        central->setAttribute(Qt::WA_OpaquePaintEvent, alpha >= 255);
+    }
+    update();
 }
 
 // --- windows --------------------------------------------------------------
@@ -815,6 +861,7 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
     auto* window = new ChatWindow(kind, target, this);
     window->setServer(server);
     window->setTheme(theme_);
+    window->setPanelOpacity(panelOpacity_);  // match the window to the current setting
     window->chatView()->setChannelTypes(
         qs(std::string(server->session().network().isupport().chanTypes())));
 

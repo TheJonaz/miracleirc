@@ -46,6 +46,10 @@ signals:
     /// Emitted when "Reset to theme defaults" is pressed on the Colors page.
     void colorsReset();
 
+    /// Emitted live as the panel-opacity slider moves: the new percent
+    /// (100 = solid), so the window can apply it behind the dialog.
+    void opacityChanged(int percent);
+
 private:
     [[nodiscard]] QWidget* buildIdentPage();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme);

@@ -3,9 +3,13 @@
 #include "miracle/gui/chatwindow.h"
 
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QShortcut>
 #include <QSplitter>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace miracle::gui {
 
@@ -83,6 +87,33 @@ void ChatWindow::setTheme(const Theme& theme) {
         palette.setColor(QPalette::WindowText, theme.dim);
         topicLabel_->setPalette(palette);
         topicLabel_->setFont(theme.font);
+    }
+
+    // A theme change resets the panel backgrounds to opaque; re-apply the
+    // remembered translucency on top.
+    setPanelOpacity(panelOpacity_);
+}
+
+void ChatWindow::setPanelOpacity(int percent) {
+    panelOpacity_ = std::clamp(percent, 0, 100);
+    const int alpha = panelOpacity_ * 255 / 100;
+    chatView_->setBackgroundAlpha(alpha);
+
+    // The edit box and member list take their background from QPalette::Base;
+    // dropping its alpha, and dropping the opaque-paint claim, lets them show
+    // through when the window is translucent.
+    const auto translucentBase = [alpha](QWidget* widget, QWidget* paintTarget) {
+        QPalette palette = widget->palette();
+        QColor base = palette.color(QPalette::Base);
+        base.setAlpha(alpha);
+        palette.setColor(QPalette::Base, base);
+        widget->setPalette(palette);
+        paintTarget->setAttribute(Qt::WA_OpaquePaintEvent, alpha >= 255);
+        paintTarget->setAutoFillBackground(alpha >= 255);
+    };
+    translucentBase(input_, input_);
+    if (nickList_ != nullptr) {
+        translucentBase(nickList_, nickList_->viewport());
     }
 }
 

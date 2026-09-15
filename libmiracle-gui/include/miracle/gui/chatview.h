@@ -59,6 +59,12 @@ public:
     void setTheme(Theme theme);
     [[nodiscard]] const Theme& theme() const noexcept { return theme_; }
 
+    /// The opacity of the view's own background, 0–255. Below 255 the viewport
+    /// paints its background translucently (and stops claiming to be opaque),
+    /// so the desktop shows through when the window is translucent. The text
+    /// stays fully opaque.
+    void setBackgroundAlpha(int alpha);
+
     /// Asks for a term and searches for it, newest match first. Bound to the
     /// Find shortcut on the window so it works while the edit box has focus.
     void promptFind();
@@ -164,6 +170,7 @@ private:
 
     QString lastFindQuery_;   ///< The active search term, for find-again.
     int findLine_ = -1;       ///< The line the next find-again continues from.
+    int backgroundAlpha_ = 255;  ///< 255 opaque; below that, a translucent panel.
 };
 
 }  // namespace miracle::gui

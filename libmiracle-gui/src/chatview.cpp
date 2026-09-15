@@ -351,9 +351,25 @@ void ChatView::scrollToBottom() {
 
 // --- painting -------------------------------------------------------------
 
+void ChatView::setBackgroundAlpha(int alpha) {
+    backgroundAlpha_ = std::clamp(alpha, 0, 255);
+    const bool translucent = backgroundAlpha_ < 255;
+    // A translucent panel must not claim to paint every pixel opaquely, or the
+    // compositor never sees through it.
+    viewport()->setAttribute(Qt::WA_OpaquePaintEvent, !translucent);
+    viewport()->update();
+}
+
 void ChatView::paintEvent(QPaintEvent* event) {
     QPainter painter(viewport());
-    painter.fillRect(event->rect(), theme_.background);
+    QColor background = theme_.background;
+    background.setAlpha(backgroundAlpha_);
+    // Source, not the default SourceOver: the fill replaces the pixels with the
+    // background's own alpha rather than blending onto whatever was there, so a
+    // translucent panel is genuinely see-through. Text is drawn over it opaquely.
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(event->rect(), background);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
 
     if (entries_.empty()) {
         return;

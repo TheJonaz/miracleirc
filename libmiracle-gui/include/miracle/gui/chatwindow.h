@@ -46,6 +46,12 @@ public:
     [[nodiscard]] NickListView* nickList() const noexcept { return nickList_; }
 
     void setTheme(const Theme& theme);
+
+    /// Makes the window's panels — scrollback, edit box and member list —
+    /// translucent at `percent` opacity (100 = solid). Re-applied after a theme
+    /// change, which resets the backgrounds.
+    void setPanelOpacity(int percent);
+
     void appendLine(ChatLine line);
 
     void setTopic(const QString& topic);
@@ -83,6 +89,7 @@ private:
 
     bool unread_ = false;
     bool highlight_ = false;
+    int panelOpacity_ = 100;  ///< 100 = solid; carried across theme changes.
 };
 
 }  // namespace miracle::gui

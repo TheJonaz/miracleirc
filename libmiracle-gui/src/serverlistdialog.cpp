@@ -25,6 +25,28 @@ QStringList splitChannels(const QString& text) {
     return text.split(QRegularExpression(QStringLiteral("[\\s,]+")), Qt::SkipEmptyParts);
 }
 
+/// One raw line per non-empty line, with a leading "/quote"/"/raw" stripped so
+/// what is stored is the bare protocol line.
+QStringList rawLines(const QString& text) {
+    QStringList out;
+    for (const QString& raw : text.split(QLatin1Char('\n'))) {
+        QString line = raw.trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        for (const QString& prefix : {QStringLiteral("/quote "), QStringLiteral("/raw ")}) {
+            if (line.startsWith(prefix, Qt::CaseInsensitive)) {
+                line = line.mid(prefix.size()).trimmed();
+                break;
+            }
+        }
+        if (!line.isEmpty()) {
+            out.append(line);
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 ServerListDialog::ServerListDialog(QWidget* parent) : QDialog(parent) {
@@ -59,6 +81,10 @@ ServerListDialog::ServerListDialog(QWidget* parent) : QDialog(parent) {
     sasl_ = new QCheckBox(tr("Authenticate with SASL"), this);
     channels_ = new QLineEdit(this);
     channels_->setPlaceholderText(tr("#chan1 #chan2"));
+    onConnect_ = new QPlainTextEdit(this);
+    onConnect_->setPlaceholderText(tr("Sent before registration, one per line,\n"
+                                      "e.g. /quote PASS user:pass"));
+    onConnect_->setTabChangesFocus(true);
     perform_ = new QPlainTextEdit(this);
     perform_->setPlaceholderText(tr("Commands to run on connect, one per line,\n"
                                     "e.g. /msg NickServ IDENTIFY yourpassword"));
@@ -80,6 +106,7 @@ ServerListDialog::ServerListDialog(QWidget* parent) : QDialog(parent) {
     form->addRow(tr("Password:"), password_);
     form->addRow(QString(), sasl_);
     form->addRow(tr("Auto-join:"), channels_);
+    form->addRow(tr("Send at connect:"), onConnect_);
     form->addRow(tr("Perform:"), perform_);
 
     auto* editBox = new QGroupBox(tr("Network"), this);
@@ -163,6 +190,7 @@ void ServerListDialog::load() {
         e.password = settings.value(QStringLiteral("password")).toString();
         e.sasl = settings.value(QStringLiteral("sasl"), false).toBool();
         e.channels = settings.value(QStringLiteral("channels")).toStringList();
+        e.connectCommands = settings.value(QStringLiteral("connectCommands")).toStringList();
         e.perform = settings.value(QStringLiteral("perform")).toStringList();
         entries_.append(e);
     }
@@ -185,6 +213,7 @@ void ServerListDialog::save() const {
         settings.setValue(QStringLiteral("password"), e.password);
         settings.setValue(QStringLiteral("sasl"), e.sasl);
         settings.setValue(QStringLiteral("channels"), e.channels);
+        settings.setValue(QStringLiteral("connectCommands"), e.connectCommands);
         settings.setValue(QStringLiteral("perform"), e.perform);
     }
     settings.endArray();
@@ -211,6 +240,7 @@ void ServerListDialog::showEntry(int index) {
         login_->clear();
         password_->clear();
         channels_->clear();
+        onConnect_->clear();
         perform_->clear();
         return;
     }
@@ -224,6 +254,7 @@ void ServerListDialog::showEntry(int index) {
     password_->setText(e.password);
     sasl_->setChecked(e.sasl);
     channels_->setText(e.channels.join(QLatin1Char(' ')));
+    onConnect_->setPlainText(e.connectCommands.join(QLatin1Char('\n')));
     perform_->setPlainText(e.perform.join(QLatin1Char('\n')));
 }
 
@@ -241,6 +272,7 @@ void ServerListDialog::commitForm() {
     e.password = password_->text();
     e.sasl = sasl_->isChecked();
     e.channels = splitChannels(channels_->text());
+    e.connectCommands = rawLines(onConnect_->toPlainText());
     e.perform = perform_->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
 
     // Keep the visible label in step with the name/host as it is typed.

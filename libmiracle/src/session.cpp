@@ -190,6 +190,19 @@ void Session::onConnected() {
     // NICK and USER below, so this is safe to send unconditionally.
     sendCommand("CAP", {"LS", "302"});
 
+    // "Send at connect": raw lines the user wants out before registration,
+    // e.g. a bouncer PASS. Sent after CAP LS and before NICK/USER, which is
+    // where a PASS must sit. A line that will not parse is skipped rather than
+    // sent malformed.
+    for (const std::string& line : config_.connectCommands) {
+        if (line.empty()) {
+            continue;
+        }
+        if (ParseResult parsed = parse(line); parsed.ok()) {
+            send(std::move(parsed.message));
+        }
+    }
+
     if (!config_.password.empty()) {
         sendCommand("PASS", {config_.password});
     }

@@ -9,6 +9,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QUrl>
@@ -36,6 +37,12 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     sasl_ = new QCheckBox(tr("Authenticate with SASL"), this);
     sasl_->setToolTip(tr("Use SASL PLAIN with the login and password above, "
                          "rather than sending a server password."));
+
+    onConnect_ = new QPlainTextEdit(this);
+    onConnect_->setPlaceholderText(tr("Sent at connect, before registration, one per line,\n"
+                                      "e.g. /quote PASS user:pass"));
+    onConnect_->setTabChangesFocus(true);
+    onConnect_->setFixedHeight(60);
 
     server_ = new QComboBox(this);
     server_->setEditable(true);
@@ -75,6 +82,7 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     form->addRow(tr("Login:"), login_);
     form->addRow(tr("Password:"), password_);
     form->addRow(QString(), sasl_);
+    form->addRow(tr("Send at connect:"), onConnect_);
 
     auto* connectBtn = new QPushButton(tr("Connect"), this);
     connectBtn->setDefault(true);
@@ -210,6 +218,32 @@ bool ConnectDialog::useSasl() const {
 
 void ConnectDialog::setUseSasl(bool on) {
     sasl_->setChecked(on);
+}
+
+QStringList ConnectDialog::connectCommands() const {
+    QStringList out;
+    for (const QString& raw : onConnect_->toPlainText().split(QLatin1Char('\n'))) {
+        QString line = raw.trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        // A leading /quote or /raw is how a person writes "send this line as-is";
+        // strip it so what reaches the wire is the bare protocol line.
+        for (const QString& prefix : {QStringLiteral("/quote "), QStringLiteral("/raw ")}) {
+            if (line.startsWith(prefix, Qt::CaseInsensitive)) {
+                line = line.mid(prefix.size()).trimmed();
+                break;
+            }
+        }
+        if (!line.isEmpty()) {
+            out.append(line);
+        }
+    }
+    return out;
+}
+
+void ConnectDialog::setConnectCommands(const QStringList& lines) {
+    onConnect_->setPlainText(lines.join(QLatin1Char('\n')));
 }
 
 QString ConnectDialog::host() const {

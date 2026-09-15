@@ -10,6 +10,7 @@
 class QCheckBox;
 class QComboBox;
 class QLineEdit;
+class QPlainTextEdit;
 class QSpinBox;
 
 namespace miracle::gui {
@@ -64,6 +65,12 @@ public:
     [[nodiscard]] bool useSasl() const;
     void setUseSasl(bool on);
 
+    /// Raw lines to send the moment the connection opens (before NICK/USER),
+    /// one per line — e.g. "/quote PASS user:pass" for a bouncer. A leading
+    /// "/quote " or "/raw " is stripped; the rest is sent as a raw line.
+    [[nodiscard]] QStringList connectCommands() const;
+    void setConnectCommands(const QStringList& lines);
+
     // --- server ---
     [[nodiscard]] QString host() const;
     [[nodiscard]] std::uint16_t port() const;
@@ -98,6 +105,7 @@ private:
     QLineEdit* login_ = nullptr;     ///< Optional account/user, e.g. a ZNC user.
     QLineEdit* password_ = nullptr;  ///< Server/bouncer password (masked).
     QCheckBox* sasl_ = nullptr;      ///< Authenticate with SASL, not PASS.
+    QPlainTextEdit* onConnect_ = nullptr;  ///< Raw lines to send at connect.
     QComboBox* server_ = nullptr;
     QSpinBox* port_ = nullptr;
     QCheckBox* ssl_ = nullptr;

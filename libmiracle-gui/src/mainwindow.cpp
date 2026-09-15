@@ -254,13 +254,15 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     setWindowTitle(tr("MiracleIRC"));
     resize(1100, 720);
 
-    // The window is composited with an alpha channel so the panels can be made
-    // translucent (Settings → General). Set before the window is shown, which
-    // is why it lives here; at 100% opacity every panel paints solid, so the
-    // window still looks opaque. The menu, toolbar and status bar always paint
-    // their own solid backgrounds and stay solid regardless.
-    setAttribute(Qt::WA_TranslucentBackground, true);
+    // The alpha channel that lets the panels be translucent is only requested
+    // when transparency is actually on — a fully opaque window by default, so a
+    // fresh install gets no compositor transparency effects at all. Set before
+    // the window is shown, which is why it is read here; a later change to a
+    // translucent value turns it on in applyPanelOpacity.
     panelOpacity_ = QSettings().value(QStringLiteral("panels/opacity"), 100).toInt();
+    if (panelOpacity_ < 100) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+    }
 
     mdi_ = new QMdiArea(this);
     mdi_->setViewMode(QMdiArea::SubWindowView);
@@ -790,6 +792,18 @@ void MainWindow::setTheme(Theme theme) {
 
 void MainWindow::applyPanelOpacity() {
     const int alpha = panelOpacity_ * 255 / 100;
+
+    // Turn the alpha channel on the first time transparency is enabled. It must
+    // be present before the native window exists, so if the window is already
+    // up it is recreated (once) to pick it up. It is left on for the session
+    // after that; a fresh start with 100% saved is opaque from the outset.
+    if (panelOpacity_ < 100 && !testAttribute(Qt::WA_TranslucentBackground)) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        if (isVisible()) {
+            hide();
+            show();
+        }
+    }
 
     // The server list.
     QPalette treePalette = tree_->palette();
@@ -2598,6 +2612,11 @@ void MainWindow::saveOpenNetworks() {
                           qs(server->session().config().saslAccount));
         settings.setValue(QStringLiteral("saslPassword"),
                           qs(server->session().config().saslPassword));
+        QStringList onConnect;
+        for (const std::string& line : server->session().config().connectCommands) {
+            onConnect.append(qs(line));
+        }
+        settings.setValue(QStringLiteral("connectCommands"), onConnect);
         QStringList channels;
         for (const Channel& channel : server->session().network().channels()) {
             channels.append(qs(channel.name()));
@@ -2617,6 +2636,7 @@ void MainWindow::restoreOpenNetworks() {
         QString password;
         QString saslAccount;
         QString saslPassword;
+        QStringList connectCommands;
         QStringList channels;
     };
     std::vector<Saved> saved;
@@ -2635,6 +2655,7 @@ void MainWindow::restoreOpenNetworks() {
         s.password = settings.value(QStringLiteral("password")).toString();
         s.saslAccount = settings.value(QStringLiteral("saslAccount")).toString();
         s.saslPassword = settings.value(QStringLiteral("saslPassword")).toString();
+        s.connectCommands = settings.value(QStringLiteral("connectCommands")).toStringList();
         s.channels = settings.value(QStringLiteral("channels")).toStringList();
         saved.push_back(std::move(s));
     }
@@ -2670,6 +2691,10 @@ void MainWindow::restoreOpenNetworks() {
         cfg.password = s.password.toStdString();
         cfg.saslAccount = s.saslAccount.toStdString();
         cfg.saslPassword = s.saslPassword.toStdString();
+        cfg.connectCommands.clear();
+        for (const QString& line : s.connectCommands) {
+            cfg.connectCommands.push_back(line.toStdString());
+        }
 
         // The first saved network reuses the network the window opened with;
         // the rest each get a fresh one.
@@ -2819,6 +2844,10 @@ void MainWindow::showServerList() {
                            ? entry.password.toStdString()
                            : (entry.login + QLatin1Char(':') + entry.password).toStdString();
     }
+    cfg.connectCommands.clear();
+    for (const QString& line : entry.connectCommands) {
+        cfg.connectCommands.push_back(line.toStdString());
+    }
 
     // A new network in its own window when the current one is busy, otherwise
     // the current one — the same rule the Connect dialog follows.
@@ -2865,6 +2894,12 @@ void MainWindow::showConnectDialog() {
     } else {
         dialog.setServerPassword(qs(cfg.password));
     }
+    // The connect-time commands, so a saved bouncer login is not retyped.
+    QStringList onConnect;
+    for (const std::string& line : cfg.connectCommands) {
+        onConnect.append(qs(line));
+    }
+    dialog.setConnectCommands(onConnect);
     // Default to a new network when the current one is already busy, so a
     // second Connect does the natural thing without a tick; on a free window
     // it stays off and Connect fills the window you are in.
@@ -2897,6 +2932,10 @@ void MainWindow::showConnectDialog() {
         next.password = dialog.serverPassword().toStdString();
         next.saslAccount.clear();
         next.saslPassword.clear();
+    }
+    next.connectCommands.clear();
+    for (const QString& line : dialog.connectCommands()) {
+        next.connectCommands.push_back(line.toStdString());
     }
 
     settings.setValue(QStringLiteral("identity/nick"), dialog.nick());

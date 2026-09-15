@@ -155,8 +155,37 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
         groupLayout->addWidget(button);
     }
 
+    // Panel transparency lives here under Display, beside the theme. It makes
+    // the server list, chat, edit box and member list translucent while the
+    // menu, toolbar and status bar stay solid — and needs a compositor to show
+    // the desktop through.
+    auto* transGroup = new QGroupBox(tr("Transparency"), page);
+    auto* transLayout = new QVBoxLayout(transGroup);
+    auto* transBlurb = new QLabel(
+        tr("Makes the server list, chat, edit box and member list translucent. The "
+           "menu, toolbar and status bar stay solid. Needs a compositor to show the "
+           "desktop behind."),
+        transGroup);
+    transBlurb->setWordWrap(true);
+    const int opacity = QSettings().value(QStringLiteral("panels/opacity"), 100).toInt();
+    auto* value = new QLabel(tr("Panel opacity: %1%").arg(opacity), transGroup);
+    auto* slider = new QSlider(Qt::Horizontal, transGroup);
+    slider->setRange(30, 100);  // never fully invisible
+    slider->setValue(opacity);
+    slider->setSingleStep(5);
+    slider->setPageStep(10);
+    connect(slider, &QSlider::valueChanged, this, [this, value](int percent) {
+        value->setText(tr("Panel opacity: %1%").arg(percent));
+        QSettings().setValue(QStringLiteral("panels/opacity"), percent);
+        emit opacityChanged(percent);
+    });
+    transLayout->addWidget(transBlurb);
+    transLayout->addWidget(value);
+    transLayout->addWidget(slider);
+
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(group);
+    layout->addWidget(transGroup);
     layout->addStretch();
     return page;
 }
@@ -261,37 +290,9 @@ QWidget* SettingsDialog::buildGeneralPage() {
                                  tr("Writes plain-text logs under a logs/ folder beside the "
                                     "configuration, one file per window.")));
 
-    // Panel transparency: the server list, chat, edit box and member list can
-    // be made translucent while the menu, toolbar and status bar stay solid.
-    // Needs a desktop compositor to show the desktop through.
-    auto* transGroup = new QGroupBox(tr("Transparency"), page);
-    auto* transLayout = new QVBoxLayout(transGroup);
-    auto* transBlurb = new QLabel(
-        tr("Makes the server list, chat, edit box and member list translucent. The "
-           "menu, toolbar and status bar stay solid. Needs a compositor to show the "
-           "desktop behind."),
-        transGroup);
-    transBlurb->setWordWrap(true);
-    const int opacity = settings.value(QStringLiteral("panels/opacity"), 100).toInt();
-    auto* value = new QLabel(tr("Panel opacity: %1%").arg(opacity), transGroup);
-    auto* slider = new QSlider(Qt::Horizontal, transGroup);
-    slider->setRange(30, 100);  // never fully invisible
-    slider->setValue(opacity);
-    slider->setSingleStep(5);
-    slider->setPageStep(10);
-    connect(slider, &QSlider::valueChanged, this, [this, value](int percent) {
-        value->setText(tr("Panel opacity: %1%").arg(percent));
-        QSettings().setValue(QStringLiteral("panels/opacity"), percent);
-        emit opacityChanged(percent);
-    });
-    transLayout->addWidget(transBlurb);
-    transLayout->addWidget(value);
-    transLayout->addWidget(slider);
-
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(notifyGroup);
     layout->addWidget(logGroup);
-    layout->addWidget(transGroup);
     layout->addStretch();
     return page;
 }

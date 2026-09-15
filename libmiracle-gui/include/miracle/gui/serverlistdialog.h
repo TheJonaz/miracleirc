@@ -29,8 +29,9 @@ struct ServerEntry {
     QString login;     ///< SASL account or the user half of a server password.
     QString password;
     bool sasl = false;
-    QStringList channels;  ///< Autojoin.
-    QStringList perform;   ///< Commands run once registered.
+    QStringList channels;         ///< Autojoin.
+    QStringList connectCommands;  ///< Raw lines sent at connect, before registration.
+    QStringList perform;          ///< Commands run once registered.
 };
 
 /// mIRC's server list, curated by hand: a list of saved networks on the left
@@ -70,6 +71,7 @@ private:
     QLineEdit* password_ = nullptr;
     QCheckBox* sasl_ = nullptr;
     QLineEdit* channels_ = nullptr;
+    QPlainTextEdit* onConnect_ = nullptr;
     QPlainTextEdit* perform_ = nullptr;
 };
 

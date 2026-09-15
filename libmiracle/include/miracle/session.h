@@ -29,6 +29,12 @@ struct SessionConfig {
     std::string saslAccount;
     std::string saslPassword;
 
+    /// Raw protocol lines sent the moment the socket connects, before NICK and
+    /// USER — so a bouncer login like "PASS user:pass" reaches the server in
+    /// time, which a post-registration perform is too late for. Each is parsed
+    /// and sent as-is; the interface strips a leading "/quote" or "/raw".
+    std::vector<std::string> connectCommands;
+
     /// Nicks to try in order when the server rejects one as taken. When these
     /// run out, an underscore is appended to the last attempt and so on.
     std::vector<std::string> alternativeNicks;

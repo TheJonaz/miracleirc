@@ -100,16 +100,18 @@ void ChatWindow::setPanelOpacity(int percent) {
     chatView_->setBackgroundAlpha(alpha);
 
     // The edit box and member list take their background from QPalette::Base;
-    // dropping its alpha, and dropping the opaque-paint claim, lets them show
-    // through when the window is translucent.
+    // dropping its alpha lets them show through when the window is translucent.
+    // Neither may claim to paint every pixel: a list view paints only its rows
+    // and the edit box only its panel, so on that claim Qt skips the erase and
+    // the text that was there before stays on screen under the new text.
     const auto translucentBase = [alpha](QWidget* widget, QWidget* paintTarget) {
         QPalette palette = widget->palette();
         QColor base = palette.color(QPalette::Base);
         base.setAlpha(alpha);
         palette.setColor(QPalette::Base, base);
         widget->setPalette(palette);
-        paintTarget->setAttribute(Qt::WA_OpaquePaintEvent, alpha >= 255);
-        paintTarget->setAutoFillBackground(alpha >= 255);
+        paintTarget->setAttribute(Qt::WA_OpaquePaintEvent, false);
+        paintTarget->setAutoFillBackground(true);
     };
     translucentBase(input_, input_);
     if (nickList_ != nullptr) {

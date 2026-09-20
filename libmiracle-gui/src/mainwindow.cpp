@@ -811,8 +811,14 @@ void MainWindow::applyPanelOpacity() {
     treeBase.setAlpha(alpha);
     treePalette.setColor(QPalette::Base, treeBase);
     tree_->setPalette(treePalette);
-    tree_->viewport()->setAttribute(Qt::WA_OpaquePaintEvent, alpha >= 255);
-    tree_->viewport()->setAutoFillBackground(alpha >= 255);
+
+    // The viewport fills its own background from Base, at whatever alpha that
+    // colour now carries. It must never claim to paint every pixel: an item
+    // view paints only the rows it draws, so on that claim Qt skips the erase
+    // and whatever stood there before — an old server or channel name — stays
+    // on screen underneath the new one.
+    tree_->viewport()->setAttribute(Qt::WA_OpaquePaintEvent, false);
+    tree_->viewport()->setAutoFillBackground(true);
 
     // The empty MDI backdrop behind the windows.
     QColor mdiColor = theme_.background.darker(theme_.background.lightness() < 128 ? 115 : 103);
@@ -826,8 +832,10 @@ void MainWindow::applyPanelOpacity() {
 
     // The central area must not paint an opaque backdrop of its own, or the
     // translucent panels would sit on solid colour rather than the desktop.
+    // The splitter paints no background at all, so it can never claim opaque
+    // paints either — the strip around the handle would go unerased.
     if (auto* central = centralWidget()) {
-        central->setAttribute(Qt::WA_OpaquePaintEvent, alpha >= 255);
+        central->setAttribute(Qt::WA_OpaquePaintEvent, false);
     }
     update();
 }

@@ -134,6 +134,14 @@ Working towards 0.1.0, which lands with F4.
 
 ### Fixed
 
+- **The server list no longer draws new names on top of old ones.** The tree
+  claimed to paint every pixel of its viewport, so Qt skipped erasing it —
+  but an item view paints only its rows, and nothing filled the background at
+  all. A name that changed, such as the node renaming itself from the host
+  dialled to the network it turned out to be, left the old text standing
+  under the new one, on a bare black panel. The viewport now fills its own
+  background from the theme, and neither it, the member list, the edit box
+  nor the splitter claims a paint it does not make.
 - **The QUIT message on close now actually reaches the server.** It was
   written to the socket buffer and then lost when the event loop stopped a
   moment later; the socket is now flushed on the way out. The client also

@@ -793,14 +793,23 @@ void MainWindow::setTheme(Theme theme) {
 void MainWindow::applyPanelOpacity() {
     const int alpha = panelOpacity_ * 255 / 100;
 
-    // Turn the alpha channel on the first time transparency is enabled. It must
-    // be present before the native window exists, so if the window is already
-    // up it is recreated (once) to pick it up. It is left on for the session
-    // after that; a fresh start with 100% saved is opaque from the outset.
+    // Turn the alpha channel on the first time transparency is enabled. The
+    // visual is picked when the native window is created and cannot be
+    // changed afterwards, so a window that is already up must be destroyed
+    // and built again — hiding and showing it keeps the same 24-bit visual it
+    // was born with, and the panels then paint their alpha onto a window that
+    // cannot be see-through at all, which only looks dark. The geometry is
+    // carried across by hand because the new window is a new window to the
+    // window manager. It is left on for the session after that; a fresh start
+    // with 100% saved is opaque from the outset.
     if (panelOpacity_ < 100 && !testAttribute(Qt::WA_TranslucentBackground)) {
         setAttribute(Qt::WA_TranslucentBackground, true);
         if (isVisible()) {
+            const QRect where = geometry();
             hide();
+            destroy();
+            create();
+            setGeometry(where);
             show();
         }
     }

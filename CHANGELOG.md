@@ -134,6 +134,15 @@ Working towards 0.1.1.
 
 ### Fixed
 
+- **Turning transparency on now actually makes the window transparent.** The
+  alpha channel comes from the visual the native window is created with, and
+  that cannot be changed afterwards — hiding and showing the window kept the
+  24-bit visual it was born with, so the panels painted their alpha onto a
+  window that could not be see-through, and the only visible effect was that
+  everything went darker. The window is now destroyed and built again, at the
+  same geometry, the first time the opacity is dropped below 100%. A client
+  started with transparency already saved was always fine; it was the change
+  from Settings that did nothing.
 - **The server list no longer draws new names on top of old ones.** The tree
   claimed to paint every pixel of its viewport, so Qt skipped erasing it —
   but an item view paints only its rows, and nothing filled the background at

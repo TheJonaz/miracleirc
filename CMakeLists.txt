@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(MiracleIRC
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "An mIRC-shaped IRC client for Linux"
     HOMEPAGE_URL "https://github.com/jonaz/miracleirc"
     LANGUAGES CXX)
@@ -12,10 +12,10 @@ project(MiracleIRC
 # decorates it: a pre-release suffix while a version is being worked towards,
 # and the commit the build came from.
 #
-# Semantic versioning, with the phases in the README as the release plan:
-# 0.1.0 lands with F4. Until it does, every build calls itself "0.1.0-dev",
-# which sorts before "0.1.0" in both semver and dpkg — an unreleased build
-# must never look newer than the release it precedes.
+# Semantic versioning, with the phases in the README as the release plan.
+# Until a version is cut, every build calls itself "<version>-dev", which
+# sorts before "<version>" in both semver and dpkg — an unreleased build must
+# never look newer than the release it precedes.
 set(MIRACLE_VERSION_PRERELEASE "dev"
     CACHE STRING "Pre-release suffix; empty for a release build")
 

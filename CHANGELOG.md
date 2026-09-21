@@ -15,6 +15,17 @@ Working towards 0.1.2.
 
 ### Added
 
+- **The window comes back where it was left.** Position, size and the screen
+  it was on are saved when the client closes and restored before it is shown,
+  along with the toolbar's place. A first run still opens at the old default.
+- **Start with the session.** A box under Settings → General writes a desktop
+  entry to `~/.config/autostart`, pointing at the client actually running —
+  a build from the tree starts that build, a packaged one its own. Unticking
+  removes the file; the box reflects whether it is there, not a setting.
+- **A font of your choosing.** Settings → Display lists every font installed,
+  with a size beside it. The choice sits on top of the theme rather than
+  inside it, so switching theme keeps it, and "Use the theme's font" hands it
+  back.
 - **A transparency slider per panel.** The server list, the chat window and
   the member list are set separately under Settings → Display, from 30% to
   100% each; the edit box follows the chat window, since they are one window.
@@ -138,6 +149,11 @@ Working towards 0.1.2.
 
 ### Fixed
 
+- **The status bar stays solid.** It is chrome, not a panel, and was never
+  meant to be see-through — but a window carrying an alpha channel paints no
+  background of its own, and the bar did not fill one either, so the desktop
+  showed through under the update mark, the server and the nick. It fills its
+  own now.
 - **The edit box and the member list are now translucent at all.** They took
   their alpha from the palette and blended onto whatever was beneath, and
   what was beneath — the MDI area's viewport, and the frame each window sits

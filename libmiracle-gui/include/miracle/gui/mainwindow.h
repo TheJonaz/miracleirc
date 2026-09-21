@@ -288,6 +288,11 @@ private:
     /// 100 the window is translucent and the desktop shows through the panels.
     void applyPanelOpacity();
 
+    /// Where the window sat on the desktop, kept across runs. Saved when the
+    /// client closes and put back before it is first shown.
+    void saveWindowPlacement();
+    void restoreWindowPlacement();
+
     /// Checks the CDN for a newer build. Called a few seconds after startup
     /// and never blocks; the reply arrives on a signal.
     void checkForUpdate();

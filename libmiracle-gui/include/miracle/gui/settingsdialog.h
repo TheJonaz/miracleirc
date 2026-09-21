@@ -51,13 +51,19 @@ signals:
     /// three (100 = solid), so the window can apply them behind the dialog.
     void opacityChanged(PanelOpacity opacity);
 
+    /// Emitted when the font family or size is chosen, or reset to the
+    /// theme's own. The new values are in the settings; the window re-applies
+    /// its theme to pick them up.
+    void fontChanged();
+
 private:
     /// The three panel opacities as the sliders have them; each slider writes
     /// its own field and the whole set goes out with every change.
     PanelOpacity opacity_;
 
     [[nodiscard]] QWidget* buildIdentPage();
-    [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme);
+    [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme,
+                                           const Theme& themeColors);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);
     [[nodiscard]] QWidget* buildGeneralPage();
 

@@ -402,6 +402,10 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
             settings.value(QStringLiteral("server/port"), lastPort_).toUInt());
         lastUseTls_ = settings.value(QStringLiteral("server/tls"), lastUseTls_).toBool();
     }
+
+    // Last of all, once every widget that has a say in the layout exists:
+    // where the window sat when it was last closed.
+    restoreWindowPlacement();
 }
 
 MainWindow::~MainWindow() {
@@ -689,6 +693,18 @@ Theme MainWindow::themeWithOverrides(const QString& name) const {
     }
     settings.endGroup();
     settings.endGroup();
+
+    // A chosen font overrides the theme's own, and survives a theme change:
+    // picking mIRC should not silently take Fixedsys back. An unset family or
+    // size leaves the theme's choice standing.
+    const QString family = settings.value(QStringLiteral("font/family")).toString();
+    if (!family.isEmpty()) {
+        theme.font.setFamilies({family});
+    }
+    const int size = settings.value(QStringLiteral("font/size"), 0).toInt();
+    if (size > 0) {
+        theme.font.setPointSize(size);
+    }
     return theme;
 }
 
@@ -731,6 +747,11 @@ void MainWindow::openSettings() {
     connect(&dialog, &SettingsDialog::colorsReset, this, [this, &dialog]() {
         resetThemeColors();
         dialog.showThemeColors(theme_);
+    });
+    connect(&dialog, &SettingsDialog::fontChanged, this, [this]() {
+        // The font is folded in by themeWithOverrides, so re-applying the
+        // current theme is what puts it on screen.
+        applyThemeNamed(themeName_);
     });
     connect(&dialog, &SettingsDialog::opacityChanged, this, [this](PanelOpacity opacity) {
         panelOpacity_ = opacity;
@@ -845,6 +866,19 @@ void MainWindow::applyPanelOpacity() {
     // Each window's scrollback, edit box and member list.
     for (ChatWindow* window : windows_) {
         window->setPanelOpacity(panelOpacity_);
+    }
+
+    // The status bar is chrome, not a panel: it stays solid. Once the window
+    // carries an alpha channel it paints no background of its own, so a bar
+    // that does not fill its own would let the desktop through — which it
+    // did, under the update mark and the server and nick it shows.
+    if (QWidget* bar = statusBar()) {
+        QPalette solid = bar->palette();
+        QColor window = theme_.background;
+        window.setAlpha(255);
+        solid.setColor(QPalette::Window, window);
+        bar->setPalette(solid);
+        bar->setAutoFillBackground(true);
     }
 
     // The central area must not paint an opaque backdrop of its own, or the
@@ -3267,10 +3301,31 @@ void MainWindow::offerRestart() {
     }
 }
 
+void MainWindow::saveWindowPlacement() {
+    QSettings settings;
+    // saveGeometry carries the screen the window is on, not just its size, so
+    // a second monitor is remembered too. Maximised and full-screen windows
+    // are in there as well, along with the size to fall back to when they are
+    // restored — which is why geometry() is not enough on its own.
+    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    settings.setValue(QStringLiteral("window/state"), saveState());
+}
+
+void MainWindow::restoreWindowPlacement() {
+    QSettings settings;
+    const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
+    if (geometry.isEmpty()) {
+        return;  // first run: the default size set above stands
+    }
+    restoreGeometry(geometry);
+    restoreState(settings.value(QStringLiteral("window/state")).toByteArray());
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Snapshot what is open before any of it is torn down, so the next launch
     // can dial the same networks and rejoin the same channels.
     saveOpenNetworks();
+    saveWindowPlacement();
 
     // Every open network leaves cleanly, not just the active one: closing the
     // client should say goodbye on all of them.

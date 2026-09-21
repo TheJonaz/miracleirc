@@ -4,8 +4,13 @@
 
 #include <QCheckBox>
 #include <QColorDialog>
-#include <QDialogButtonBox>
+#include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
@@ -13,18 +18,76 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardPaths>
+#include <QTextStream>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
 namespace miracle::gui {
+
+namespace {
+
+/// The desktop entry a session reads to start something at login. The path is
+/// fixed by the XDG autostart spec; the file is ours to write and remove.
+QString autostartFilePath() {
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation))
+        .filePath(QStringLiteral("autostart/miracleirc.desktop"));
+}
+
+bool autostartEnabled() {
+    return QFileInfo::exists(autostartFilePath());
+}
+
+/// Writes or removes that file. Returns an empty string on success, or what
+/// went wrong — a read-only home, say — for the caller to show.
+QString setAutostartEnabled(bool on) {
+    const QString path = autostartFilePath();
+    if (!on) {
+        if (!QFileInfo::exists(path) || QFile::remove(path)) {
+            return {};
+        }
+        return SettingsDialog::tr("Could not remove %1.").arg(path);
+    }
+
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        return SettingsDialog::tr("Could not write %1: %2").arg(path, file.errorString());
+    }
+
+    // Exec points at the binary actually running, not a guess at where the
+    // package put one: a client started from a build tree should start that
+    // same build at login, and a packaged one its own /usr/bin path.
+    QTextStream out(&file);
+    out << "[Desktop Entry]\n"
+        << "Type=Application\n"
+        << "Version=1.0\n"
+        << "Name=Miracle IRC\n"
+        << "Comment=An mIRC-shaped IRC client\n"
+        << "Exec=" << QCoreApplication::applicationFilePath() << "\n"
+        << "Icon=miracleirc\n"
+        << "Terminal=false\n"
+        << "X-GNOME-Autostart-enabled=true\n";
+    out.flush();
+    if (file.error() != QFile::NoError) {
+        return SettingsDialog::tr("Could not write %1: %2").arg(path, file.errorString());
+    }
+    return {};
+}
+
+}  // namespace
+
 
 SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
                                const Theme& themeColors)
@@ -34,7 +97,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     // The pages, in a stack the category tree switches between.
     stack_ = new QStackedWidget(this);
     QWidget* generalPage = buildGeneralPage();
-    QWidget* themesPage = buildThemesPage(currentTheme);
+    QWidget* themesPage = buildThemesPage(currentTheme, themeColors);
     QWidget* colorsPage = buildColorsPage(themeColors);
     QWidget* identPage = buildIdentPage();
     stack_->addWidget(generalPage);
@@ -117,7 +180,8 @@ void SettingsDialog::cancel() {
     reject();
 }
 
-QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
+QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme,
+                                         const Theme& themeColors) {
     auto* page = new QWidget(this);
 
     auto* group = new QGroupBox(tr("Theme"), page);
@@ -210,11 +274,69 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
     }
     transLayout->addLayout(rowLayout);
 
+    // Whatever is installed, by name, plus a size. Kept apart from the theme
+    // so that switching theme does not take the choice back, and resettable
+    // because a font picked blind can leave the client hard to read.
+    auto* fontGroup = new QGroupBox(tr("Font"), page);
+    auto* fontLayout = new QFormLayout(fontGroup);
+
+    QSettings fontSettings;
+    const QString savedFamily =
+        fontSettings.value(QStringLiteral("font/family")).toString();
+    const int savedSize = fontSettings.value(QStringLiteral("font/size"), 0).toInt();
+
+    auto* familyBox = new QFontComboBox(fontGroup);
+    familyBox->setFontFilters(QFontComboBox::AllFonts);
+    familyBox->setCurrentFont(
+        QFont(savedFamily.isEmpty() ? themeColors.font.family() : savedFamily));
+    familyBox->setToolTip(tr("Every font installed on this system. A fixed-width one "
+                             "keeps columns and ASCII art lined up."));
+
+    auto* sizeBox = new QSpinBox(fontGroup);
+    sizeBox->setRange(6, 36);
+    sizeBox->setSuffix(tr(" pt"));
+    sizeBox->setValue(savedSize > 0 ? savedSize : themeColors.font.pointSize());
+
+    auto* resetFont = new QPushButton(tr("Use the theme's font"), fontGroup);
+
+    connect(familyBox, &QFontComboBox::currentFontChanged, this, [this](const QFont& chosen) {
+        QSettings().setValue(QStringLiteral("font/family"), chosen.family());
+        emit fontChanged();
+    });
+    connect(sizeBox, &QSpinBox::valueChanged, this, [this](int points) {
+        QSettings().setValue(QStringLiteral("font/size"), points);
+        emit fontChanged();
+    });
+    connect(resetFont, &QPushButton::clicked, this,
+            [this, familyBox, sizeBox, themeColors]() {
+                QSettings store;
+                store.remove(QStringLiteral("font/family"));
+                store.remove(QStringLiteral("font/size"));
+                const QSignalBlocker blockFamily(familyBox);
+                const QSignalBlocker blockSize(sizeBox);
+                familyBox->setCurrentFont(QFont(themeColors.font.family()));
+                sizeBox->setValue(themeColors.font.pointSize());
+                emit fontChanged();
+            });
+
+    fontLayout->addRow(tr("Family"), familyBox);
+    fontLayout->addRow(tr("Size"), sizeBox);
+    fontLayout->addRow(QString(), resetFont);
+
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(group);
+    layout->addWidget(fontGroup);
     layout->addWidget(transGroup);
     layout->addStretch();
-    return page;
+
+    // Scrolled, like the colours page: the blurbs here are word-wrapped, and
+    // a word-wrapped label would rather be squashed than force the dialog
+    // taller — so without this the text silently clips as the page grows.
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(page);
+    return scroll;
 }
 
 QWidget* SettingsDialog::buildColorsPage(const Theme& theme) {
@@ -317,9 +439,40 @@ QWidget* SettingsDialog::buildGeneralPage() {
                                  tr("Writes plain-text logs under a logs/ folder beside the "
                                     "configuration, one file per window.")));
 
+    // Starting with the session is a file, not a setting: the desktop
+    // environment reads ~/.config/autostart, and nothing the client stores
+    // would be seen by it. The box reflects whether that file is there.
+    auto* startGroup = new QGroupBox(tr("Startup"), page);
+    auto* startLayout = new QVBoxLayout(startGroup);
+    auto* startBox = new QCheckBox(tr("Start MiracleIRC when I log in"), startGroup);
+    startBox->setChecked(autostartEnabled());
+    startBox->setToolTip(tr("Writes a desktop entry to ~/.config/autostart. It points at "
+                            "the client you are running now."));
+    auto* startNote = new QLabel(startGroup);
+    startNote->setWordWrap(true);
+    startNote->setEnabled(false);
+    const auto describeAutostart = [startNote]() {
+        startNote->setText(autostartEnabled()
+                               ? tr("Autostart file: %1").arg(autostartFilePath())
+                               : tr("Not set to start with the session."));
+    };
+    describeAutostart();
+    connect(startBox, &QCheckBox::toggled, this, [this, describeAutostart, startBox](bool on) {
+        const QString problem = setAutostartEnabled(on);
+        if (!problem.isEmpty()) {
+            QMessageBox::warning(this, tr("Startup"), problem);
+            const QSignalBlocker blocker(startBox);
+            startBox->setChecked(autostartEnabled());
+        }
+        describeAutostart();
+    });
+    startLayout->addWidget(startBox);
+    startLayout->addWidget(startNote);
+
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(notifyGroup);
     layout->addWidget(logGroup);
+    layout->addWidget(startGroup);
     layout->addStretch();
     return page;
 }

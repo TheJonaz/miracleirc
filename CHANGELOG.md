@@ -15,6 +15,13 @@ Working towards 0.2.0.
 
 ### Added
 
+- **A notepad, on the toolbar.** A scratch pad for whatever is worth keeping
+  from a conversation — a nick, a command, a line to come back to. It writes
+  to `notes.txt` beside the configuration as you type, rather than on a Save
+  button, and shows the path as a link with a Copy path button next to it, so
+  the file can be opened or handed to something else without going hunting.
+  It remembers its size and place, and is modeless: notes are something you
+  keep open beside a window, not a dialog you dismiss.
 - **The window comes back where it was left.** Position, size and the screen
   it was on are saved when the client closes and restored before it is shown,
   along with the toolbar's place. A first run still opens at the old default.

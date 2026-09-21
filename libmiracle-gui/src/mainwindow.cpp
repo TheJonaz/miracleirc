@@ -47,6 +47,7 @@
 #include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
 #include "miracle/gui/dccmanager.h"
+#include "miracle/gui/noteswindow.h"
 #include "miracle/gui/serverlistdialog.h"
 #include "miracle/gui/settingsdialog.h"
 #include "miracle/gui/updatechecker.h"
@@ -510,6 +511,9 @@ void MainWindow::buildMenus() {
     connect(quit, &QAction::triggered, this, &QWidget::close);
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
+    connect(view->addAction(tr("&Notes...")), &QAction::triggered, this,
+            &MainWindow::showNotes);
+
     QAction* settings = view->addAction(tr("&Settings..."));
     settings->setShortcut(QKeySequence::Preferences);
     settings->setMenuRole(QAction::PreferencesRole);
@@ -570,6 +574,10 @@ void MainWindow::buildToolBar() {
                                        tr("Channel List"));
     channels->setToolTip(tr("Channel list (/list)"));
     connect(channels, &QAction::triggered, this, &MainWindow::requestChannelList);
+
+    QAction* notes = bar->addAction(toolIcon(QStringLiteral("notes")), tr("Notes"));
+    notes->setToolTip(tr("Notes — a scratch pad kept beside the configuration"));
+    connect(notes, &QAction::triggered, this, &MainWindow::showNotes);
 
     bar->addSeparator();
 
@@ -728,6 +736,18 @@ void MainWindow::resetThemeColors() {
     setTheme(themeWithOverrides(themeName_));
 }
 
+void MainWindow::showNotes() {
+    // Made once and kept: closing it is hiding it, so the window comes back
+    // where it was with the cursor where it was left.
+    if (notesWindow_ == nullptr) {
+        notesWindow_ = new NotesWindow(this);
+        notesWindow_->setTheme(theme_);
+    }
+    notesWindow_->show();
+    notesWindow_->raise();
+    notesWindow_->activateWindow();
+}
+
 void MainWindow::openSettings() {
     SettingsDialog dialog(this, themeName_, theme_);
 
@@ -765,6 +785,9 @@ void MainWindow::setTheme(Theme theme) {
     theme_ = std::move(theme);
     for (ChatWindow* window : windows_) {
         window->setTheme(theme_);
+    }
+    if (notesWindow_ != nullptr) {
+        notesWindow_->setTheme(theme_);
     }
 
     // The whole application takes the theme's colours, not just the chat

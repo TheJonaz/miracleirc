@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Notes. A pad of ruled paper with the spiral binding along the top and a
+     pencil laid across the lower right, drawn in the same palette as the
+     channel-list page beside it: white paper, slate rule, a warm pencil so
+     it reads at 24px without needing the outline to carry it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <rect x="5.5" y="5.5" width="19" height="23" rx="2"
+        fill="#ffffff" stroke="#5b6470" stroke-width="1.4"/>
+  <g stroke="#8b94a0" stroke-width="1.8" stroke-linecap="round">
+    <path d="M9 13 h12"/>
+    <path d="M9 17 h12"/>
+    <path d="M9 21 h7"/>
+  </g>
+  <g stroke="#5b6470" stroke-width="1.6" stroke-linecap="round">
+    <path d="M10 3.5 v4"/>
+    <path d="M15 3.5 v4"/>
+    <path d="M20 3.5 v4"/>
+  </g>
+  <g transform="rotate(38 23 23)">
+    <rect x="21.2" y="15" width="3.6" height="12" rx="0.6"
+          fill="#e8a33d" stroke="#a06d1c" stroke-width="1"/>
+    <path d="M21.2 27 L23 30.5 L24.8 27 Z" fill="#f2d8b0" stroke="#a06d1c" stroke-width="1"/>
+    <path d="M22.2 29.3 L23 30.9 L23.8 29.3 Z" fill="#3a3a3a"/>
+  </g>
+</svg>

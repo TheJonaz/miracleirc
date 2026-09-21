@@ -41,6 +41,8 @@ class Connection;
 
 namespace miracle::gui {
 
+class NotesWindow;
+
 class ChannelListDialog;
 class DccManager;
 
@@ -286,6 +288,7 @@ private:
     /// Applies the panel opacity to the tree, the MDI area and every chat
     /// window's panels, leaving the menu, toolbar and status bar solid. Below
     /// 100 the window is translucent and the desktop shows through the panels.
+    void showNotes();
     void applyPanelOpacity();
 
     /// Where the window sat on the desktop, kept across runs. Saved when the
@@ -385,6 +388,7 @@ private:
 
     Theme theme_;
     QString themeName_ = QStringLiteral("dark");
+    NotesWindow* notesWindow_ = nullptr;  ///< Made on first use, then kept.
     PanelOpacity panelOpacity_;  ///< Per-panel translucency; 100 = solid.
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;

@@ -82,6 +82,19 @@ void ChatWindow::setTheme(const Theme& theme) {
     }
     input_->setFont(theme.font);
 
+    // The edit box needs its colours spelled out from the theme, not left to
+    // the application palette. setPanelOpacity gives it a palette of its own
+    // so it can carry an alpha, and a widget with its own palette stops
+    // following later application-wide changes — and MainWindow::setTheme
+    // reaches the windows before it sets that application palette. Without
+    // this the box would keep whatever colours happened to be resolved the
+    // first time round, which for the status window is the default light grey.
+    QPalette inputPalette = input_->palette();
+    inputPalette.setColor(QPalette::Base, theme.background);
+    inputPalette.setColor(QPalette::Text, theme.foreground);
+    inputPalette.setColor(QPalette::PlaceholderText, theme.dim);
+    input_->setPalette(inputPalette);
+
     if (topicLabel_ != nullptr) {
         QPalette palette = topicLabel_->palette();
         palette.setColor(QPalette::WindowText, theme.dim);
@@ -94,17 +107,17 @@ void ChatWindow::setTheme(const Theme& theme) {
     setPanelOpacity(panelOpacity_);
 }
 
-void ChatWindow::setPanelOpacity(int percent) {
-    panelOpacity_ = std::clamp(percent, 0, 100);
-    const int alpha = panelOpacity_ * 255 / 100;
-    chatView_->setBackgroundAlpha(alpha);
+void ChatWindow::setPanelOpacity(PanelOpacity opacity) {
+    panelOpacity_ = opacity;
+    const auto alphaOf = [](int percent) { return std::clamp(percent, 0, 100) * 255 / 100; };
+    chatView_->setBackgroundAlpha(alphaOf(panelOpacity_.chat));
 
     // The edit box and member list take their background from QPalette::Base;
     // dropping its alpha lets them show through when the window is translucent.
     // Neither may claim to paint every pixel: a list view paints only its rows
     // and the edit box only its panel, so on that claim Qt skips the erase and
     // the text that was there before stays on screen under the new text.
-    const auto translucentBase = [alpha](QWidget* widget, QWidget* paintTarget) {
+    const auto translucentBase = [](QWidget* widget, QWidget* paintTarget, int alpha) {
         QPalette palette = widget->palette();
         QColor base = palette.color(QPalette::Base);
         base.setAlpha(alpha);
@@ -113,10 +126,24 @@ void ChatWindow::setPanelOpacity(int percent) {
         paintTarget->setAttribute(Qt::WA_OpaquePaintEvent, false);
         paintTarget->setAutoFillBackground(true);
     };
-    translucentBase(input_, input_);
+    // The edit box belongs to the scrollback: they are one window, and a
+    // see-through chat with a solid box under it reads as a mistake.
+    translucentBase(input_, input_, alphaOf(panelOpacity_.chat));
+    // The member list paints its own background rather than taking a palette
+    // alpha: it has to composite with Source to get through the frame.
     if (nickList_ != nullptr) {
-        translucentBase(nickList_, nickList_->viewport());
+        nickList_->setBackgroundAlpha(alphaOf(panelOpacity_.nickList));
     }
+
+    // Nothing underneath a translucent panel may paint an opaque backdrop, or
+    // the panel's alpha blends onto that rather than onto what is behind the
+    // window, and the panel comes out solid. The scrollback gets away with it
+    // because it composites its background with Source, replacing the pixels
+    // outright; the member list and the edit box paint the ordinary way, so
+    // the window carrying them has to keep out of it. The frame the window
+    // sits in is dealt with where MainWindow makes it.
+    setAutoFillBackground(false);
+    setAttribute(Qt::WA_OpaquePaintEvent, false);
 }
 
 void ChatWindow::appendLine(ChatLine line) {

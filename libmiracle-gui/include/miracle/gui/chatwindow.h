@@ -5,6 +5,7 @@
 #include <QString>
 #include <QWidget>
 
+#include "miracle/gui/panelopacity.h"
 #include "miracle/gui/chatview.h"
 #include "miracle/gui/inputbox.h"
 #include "miracle/gui/nicklistview.h"
@@ -50,7 +51,7 @@ public:
     /// Makes the window's panels — scrollback, edit box and member list —
     /// translucent at `percent` opacity (100 = solid). Re-applied after a theme
     /// change, which resets the backgrounds.
-    void setPanelOpacity(int percent);
+    void setPanelOpacity(PanelOpacity opacity);
 
     void appendLine(ChatLine line);
 
@@ -89,7 +90,7 @@ private:
 
     bool unread_ = false;
     bool highlight_ = false;
-    int panelOpacity_ = 100;  ///< 100 = solid; carried across theme changes.
+    PanelOpacity panelOpacity_;  ///< 100 = solid; carried across theme changes.
 };
 
 }  // namespace miracle::gui

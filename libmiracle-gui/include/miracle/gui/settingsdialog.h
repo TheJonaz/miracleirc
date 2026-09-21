@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QHash>
 
+#include "miracle/gui/panelopacity.h"
 #include "miracle/gui/identd.h"
 #include "miracle/gui/theme.h"
 
@@ -46,11 +47,15 @@ signals:
     /// Emitted when "Reset to theme defaults" is pressed on the Colors page.
     void colorsReset();
 
-    /// Emitted live as the panel-opacity slider moves: the new percent
-    /// (100 = solid), so the window can apply it behind the dialog.
-    void opacityChanged(int percent);
+    /// Emitted live as any of the panel-opacity sliders moves, carrying all
+    /// three (100 = solid), so the window can apply them behind the dialog.
+    void opacityChanged(PanelOpacity opacity);
 
 private:
+    /// The three panel opacities as the sliders have them; each slider writes
+    /// its own field and the whole set goes out with every change.
+    PanelOpacity opacity_;
+
     [[nodiscard]] QWidget* buildIdentPage();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);

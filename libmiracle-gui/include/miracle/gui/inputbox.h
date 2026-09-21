@@ -35,6 +35,11 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent* event) override;
 
+    /// Clears the pixels the box covers before the usual painting runs, so a
+    /// translucent Base blends onto the desktop rather than onto the opaque
+    /// backdrop of the MDI frame the window sits in.
+    void paintEvent(QPaintEvent* event) override;
+
 private:
     void submit();
     void recallHistory(int direction);

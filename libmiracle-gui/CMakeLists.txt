@@ -17,6 +17,7 @@ qt_add_library(miracle-gui STATIC
     src/inputbox.cpp
     src/mainwindow.cpp
     src/nicklistview.cpp
+    src/panelopacity.cpp
     src/serverlistdialog.cpp
     src/settingsdialog.cpp
     src/theme.cpp

@@ -4,6 +4,9 @@
 
 #include <QContextMenuEvent>
 #include <QMenu>
+#include <QPainter>
+
+#include <algorithm>
 
 namespace miracle::gui {
 
@@ -26,6 +29,32 @@ void NickListView::setTheme(const Theme& theme) {
     palette.setColor(QPalette::Highlight, theme.selection);
     palette.setColor(QPalette::HighlightedText, theme.selectionText);
     setPalette(palette);
+}
+
+void NickListView::setBackgroundAlpha(int alpha) {
+    backgroundAlpha_ = std::clamp(alpha, 0, 255);
+    const bool translucent = backgroundAlpha_ < 255;
+    // The list fills every pixel it is given below, so it may claim opaque
+    // paints while it is solid; a translucent panel must not, or the
+    // compositor never sees through it.
+    viewport()->setAttribute(Qt::WA_OpaquePaintEvent, !translucent);
+    viewport()->setAutoFillBackground(false);
+    viewport()->update();
+}
+
+void NickListView::paintEvent(QPaintEvent* event) {
+    // Source, not the default SourceOver: the fill replaces the pixels with
+    // the background's own alpha instead of blending onto whatever the MDI
+    // frame painted underneath, which is opaque and would leave the list
+    // looking solid however low its opacity was set.
+    QPainter painter(viewport());
+    QColor background = theme_.background;
+    background.setAlpha(backgroundAlpha_);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(event->rect(), background);
+    painter.end();
+
+    QListWidget::paintEvent(event);
 }
 
 void NickListView::setUsers(const std::vector<User>& users, const PrefixMap& prefixes) {

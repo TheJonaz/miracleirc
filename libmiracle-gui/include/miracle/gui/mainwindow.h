@@ -12,6 +12,7 @@
 #include <memory>
 #include <vector>
 
+#include "miracle/gui/panelopacity.h"
 #include "miracle/gui/updatechecker.h"
 
 #include "miracle/eventbus.h"
@@ -379,7 +380,7 @@ private:
 
     Theme theme_;
     QString themeName_ = QStringLiteral("dark");
-    int panelOpacity_ = 100;  ///< Panel translucency percent; 100 = solid.
+    PanelOpacity panelOpacity_;  ///< Per-panel translucency; 100 = solid.
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;
     bool quitting_ = false;

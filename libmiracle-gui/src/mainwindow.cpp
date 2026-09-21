@@ -259,8 +259,9 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // fresh install gets no compositor transparency effects at all. Set before
     // the window is shown, which is why it is read here; a later change to a
     // translucent value turns it on in applyPanelOpacity.
-    panelOpacity_ = QSettings().value(QStringLiteral("panels/opacity"), 100).toInt();
-    if (panelOpacity_ < 100) {
+    QSettings startupSettings;
+    panelOpacity_ = PanelOpacity::load(startupSettings);
+    if (panelOpacity_.anyTranslucent()) {
         setAttribute(Qt::WA_TranslucentBackground, true);
     }
 
@@ -731,8 +732,8 @@ void MainWindow::openSettings() {
         resetThemeColors();
         dialog.showThemeColors(theme_);
     });
-    connect(&dialog, &SettingsDialog::opacityChanged, this, [this](int percent) {
-        panelOpacity_ = percent;
+    connect(&dialog, &SettingsDialog::opacityChanged, this, [this](PanelOpacity opacity) {
+        panelOpacity_ = opacity;
         applyPanelOpacity();
     });
 
@@ -791,7 +792,9 @@ void MainWindow::setTheme(Theme theme) {
 }
 
 void MainWindow::applyPanelOpacity() {
-    const int alpha = panelOpacity_ * 255 / 100;
+    const auto alphaOf = [](int percent) { return std::clamp(percent, 0, 100) * 255 / 100; };
+    const int treeAlpha = alphaOf(panelOpacity_.serverList);
+    const int chatAlpha = alphaOf(panelOpacity_.chat);
 
     // Turn the alpha channel on the first time transparency is enabled. The
     // visual is picked when the native window is created and cannot be
@@ -802,7 +805,7 @@ void MainWindow::applyPanelOpacity() {
     // carried across by hand because the new window is a new window to the
     // window manager. It is left on for the session after that; a fresh start
     // with 100% saved is opaque from the outset.
-    if (panelOpacity_ < 100 && !testAttribute(Qt::WA_TranslucentBackground)) {
+    if (panelOpacity_.anyTranslucent() && !testAttribute(Qt::WA_TranslucentBackground)) {
         setAttribute(Qt::WA_TranslucentBackground, true);
         if (isVisible()) {
             const QRect where = geometry();
@@ -817,7 +820,7 @@ void MainWindow::applyPanelOpacity() {
     // The server list.
     QPalette treePalette = tree_->palette();
     QColor treeBase = treePalette.color(QPalette::Base);
-    treeBase.setAlpha(alpha);
+    treeBase.setAlpha(treeAlpha);
     treePalette.setColor(QPalette::Base, treeBase);
     tree_->setPalette(treePalette);
 
@@ -829,10 +832,15 @@ void MainWindow::applyPanelOpacity() {
     tree_->viewport()->setAttribute(Qt::WA_OpaquePaintEvent, false);
     tree_->viewport()->setAutoFillBackground(true);
 
-    // The empty MDI backdrop behind the windows.
+    // The empty MDI backdrop behind the windows. QMdiArea paints it in its own
+    // paint event, so the viewport must not auto-fill first: that fill comes
+    // from the palette's opaque Base, and every translucent panel sitting on
+    // the area would blend onto it instead of onto the desktop.
     QColor mdiColor = theme_.background.darker(theme_.background.lightness() < 128 ? 115 : 103);
-    mdiColor.setAlpha(alpha);
+    mdiColor.setAlpha(chatAlpha);
     mdi_->setBackground(QBrush(mdiColor));
+    mdi_->viewport()->setAutoFillBackground(false);
+    mdi_->viewport()->setAttribute(Qt::WA_OpaquePaintEvent, false);
 
     // Each window's scrollback, edit box and member list.
     for (ChatWindow* window : windows_) {

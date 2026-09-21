@@ -3,6 +3,7 @@
 #include "miracle/gui/inputbox.h"
 
 #include <QKeyEvent>
+#include <QPainter>
 
 #include "miracle/format.h"
 
@@ -32,6 +33,19 @@ void InputBox::setCompletionSource(std::function<QStringList()> source) {
 
 void InputBox::setCompletionSuffix(QString suffix) {
     completionSuffix_ = std::move(suffix);
+}
+
+void InputBox::paintEvent(QPaintEvent* event) {
+    // Source with a fully transparent fill: it punches a hole rather than
+    // painting a colour, and QLineEdit then draws its panel — Base, carrying
+    // whatever alpha the opacity setting left on it — onto that hole. One
+    // layer of tint, over the desktop, instead of a blend onto the frame.
+    QPainter painter(this);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(event->rect(), Qt::transparent);
+    painter.end();
+
+    QLineEdit::paintEvent(event);
 }
 
 void InputBox::keyPressEvent(QKeyEvent* event) {

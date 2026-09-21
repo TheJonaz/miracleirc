@@ -15,6 +15,10 @@ Working towards 0.1.2.
 
 ### Added
 
+- **A transparency slider per panel.** The server list, the chat window and
+  the member list are set separately under Settings → Display, from 30% to
+  100% each; the edit box follows the chat window, since they are one window.
+  A client that had the old single setting keeps it, applied to all three.
 - **A channel-list window.** The Channel list button now opens a proper
   window — filterable by name or topic, sortable, busiest first — that a
   `/list` fills as its replies stream in; double-click a row to join. It is
@@ -134,6 +138,19 @@ Working towards 0.1.2.
 
 ### Fixed
 
+- **The edit box and the member list are now translucent at all.** They took
+  their alpha from the palette and blended onto whatever was beneath, and
+  what was beneath — the MDI area's viewport, and the frame each window sits
+  in — painted an opaque backdrop, so they came out solid however low the
+  setting was. Both now composite their own background with Source, the way
+  the scrollback always has, and the MDI viewport no longer fills behind the
+  area it then paints itself.
+- **The edit box takes its colours from the theme.** It was given a palette
+  of its own to carry the transparency alpha, which stopped it following
+  later application-wide palette changes — and the theme reaches the windows
+  just before it sets that application palette. The status window's box was
+  left the default light grey, which showed plainly the moment it became
+  translucent.
 - **Turning transparency on now actually makes the window transparent.** The
   alpha channel comes from the visual the native window is created with, and
   that cannot be changed afterwards — hiding and showing the window kept the

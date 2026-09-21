@@ -6,6 +6,7 @@
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDesktopServices>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -105,7 +106,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(body, 1);
     layout->addWidget(buttons);
-    resize(560, 440);
+    resize(560, 500);
 
     refresh();
 }
@@ -162,26 +163,52 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme) {
     auto* transGroup = new QGroupBox(tr("Transparency"), page);
     auto* transLayout = new QVBoxLayout(transGroup);
     auto* transBlurb = new QLabel(
-        tr("Makes the server list, chat, edit box and member list translucent. The "
-           "menu, toolbar and status bar stay solid. Needs a compositor to show the "
-           "desktop behind."),
+        tr("Makes the panels translucent, each on its own. The edit box follows the "
+           "chat window — they are one window — and the menu, toolbar and status bar "
+           "always stay solid. Needs a compositor to show the desktop behind."),
         transGroup);
     transBlurb->setWordWrap(true);
-    const int opacity = QSettings().value(QStringLiteral("panels/opacity"), 100).toInt();
-    auto* value = new QLabel(tr("Panel opacity: %1%").arg(opacity), transGroup);
-    auto* slider = new QSlider(Qt::Horizontal, transGroup);
-    slider->setRange(30, 100);  // never fully invisible
-    slider->setValue(opacity);
-    slider->setSingleStep(5);
-    slider->setPageStep(10);
-    connect(slider, &QSlider::valueChanged, this, [this, value](int percent) {
-        value->setText(tr("Panel opacity: %1%").arg(percent));
-        QSettings().setValue(QStringLiteral("panels/opacity"), percent);
-        emit opacityChanged(percent);
-    });
     transLayout->addWidget(transBlurb);
-    transLayout->addWidget(value);
-    transLayout->addWidget(slider);
+
+    // Label beside slider rather than above it: three panels stacked two rows
+    // deep each would push the page past the dialog, and a word-wrapped blurb
+    // squashes rather than forcing the dialog taller, so the text would clip.
+    auto* rowLayout = new QFormLayout;
+
+    QSettings settings;
+    opacity_ = PanelOpacity::load(settings);
+
+    // One row per panel, built from a table so the three stay identical in
+    // behaviour and only the label and the field they write differ.
+    const struct {
+        QString label;
+        int PanelOpacity::*field;
+    } rows[] = {
+        {tr("Server list"), &PanelOpacity::serverList},
+        {tr("Chat window"), &PanelOpacity::chat},
+        {tr("Member list"), &PanelOpacity::nickList},
+    };
+    for (const auto& row : rows) {
+        const int percent = opacity_.*row.field;
+        auto* value = new QLabel(tr("%1: %2%").arg(row.label).arg(percent), transGroup);
+        value->setMinimumWidth(value->fontMetrics().horizontalAdvance(tr("%1: 100%").arg(row.label)));
+        auto* slider = new QSlider(Qt::Horizontal, transGroup);
+        slider->setRange(30, 100);  // never fully invisible
+        slider->setValue(percent);
+        slider->setSingleStep(5);
+        slider->setPageStep(10);
+        const QString label = row.label;
+        int PanelOpacity::*field = row.field;
+        connect(slider, &QSlider::valueChanged, this, [this, value, label, field](int chosen) {
+            value->setText(tr("%1: %2%").arg(label).arg(chosen));
+            opacity_.*field = chosen;
+            QSettings store;
+            opacity_.save(store);
+            emit opacityChanged(opacity_);
+        });
+        rowLayout->addRow(value, slider);
+    }
+    transLayout->addLayout(rowLayout);
 
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(group);

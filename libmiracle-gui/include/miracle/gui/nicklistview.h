@@ -23,11 +23,19 @@ public:
 
     void setTheme(const Theme& theme);
 
+    /// How solid the list paints, 0-255. Like the scrollback it composites
+    /// its own background with Source rather than blending, so the frame the
+    /// window sits in cannot show through as a solid backdrop.
+    void setBackgroundAlpha(int alpha);
+
     /// Replaces the whole list. Cheap enough at channel sizes, and it avoids
     /// an incremental path that could drift out of step with the model.
     void setUsers(const std::vector<User>& users, const PrefixMap& prefixes);
 
     [[nodiscard]] QStringList nicks() const;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
 
 signals:
     void nickActivated(const QString& nick);
@@ -47,6 +55,7 @@ private:
     [[nodiscard]] QString nickAt(const QPoint& point) const;
 
     Theme theme_;
+    int backgroundAlpha_ = 255;  ///< 255 = solid.
     QStringList nicks_;
 };
 

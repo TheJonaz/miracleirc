@@ -503,7 +503,13 @@ void MainWindow::buildTree() {
             return;
         }
         if (column == 1 && !item->text(1).isEmpty()) {
-            leaveWindow(window->server(), window->target());
+            // A network row closes the whole network; a window row leaves
+            // just that window. Which one this is, is whether it has a target.
+            if (window->target().isEmpty()) {
+                closeNetwork(window->server());
+            } else {
+                leaveWindow(window->server(), window->target());
+            }
             return;
         }
         activateWindow(window);
@@ -1027,6 +1033,109 @@ ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
     return openWindow(active_, target, kind);
 }
 
+bool MainWindow::ownsServer(const ServerConnection* server) const {
+    for (const auto& owned : servers_) {
+        if (owned.get() == server) {
+            return true;
+        }
+    }
+    return false;  // closed while a timer was still holding a pointer to it
+}
+
+void MainWindow::flushPendingJoins(ServerConnection* server) {
+    if (server == nullptr || server->pendingJoins.isEmpty()) {
+        return;
+    }
+    const QString reached = qs(std::string(server->session().network().name()));
+    if (!server->expectedNetwork.isEmpty() && reached.isEmpty()) {
+        return;  // not yet: the caller arranges to come back
+    }
+
+    // Restored joins go only to the network they were saved on. A bouncer
+    // picks the network from the credentials it is given, and when those do
+    // not single one out, every connection lands on the same network — at
+    // which point joining each saved list would put every network's channels
+    // on that one. Better to join nothing and say why.
+    if (!server->expectedNetwork.isEmpty() &&
+        reached.compare(server->expectedNetwork, Qt::CaseInsensitive) != 0) {
+        appendTo(server, kStatusKey, LineKind::Error, QString(),
+                 tr("Expected %1 but this connection reached %2, so the %3 channels saved "
+                    "for %1 were not rejoined here. Give each network its own login "
+                    "(File → Connect, the User field — a bouncer wants something like "
+                    "\"you/%1\").")
+                     .arg(server->expectedNetwork, reached)
+                     .arg(server->pendingJoins.size()));
+    } else {
+        for (const QString& channel : server->pendingJoins) {
+            server->session().join(channel.toStdString());
+        }
+    }
+    server->pendingJoins.clear();
+    server->expectedNetwork.clear();
+}
+
+void MainWindow::closeNetwork(ServerConnection* server) {
+    if (server == nullptr) {
+        return;
+    }
+    // Say goodbye if there is anyone to say it to, and do not dial back: a
+    // network closed by hand is closed on purpose.
+    server->userQuit = true;
+    if (server->connection().isConnected()) {
+        server->session().quit(defaultQuitMessage());
+        server->connection().flush();
+        server->connection().disconnectFromServer();
+    }
+
+    // The last network stays, emptied: the client needs somewhere for its own
+    // output to go, and a window with no status window at all has nowhere to
+    // report the next failure.
+    const bool lastOne = servers_.size() <= 1;
+
+    // Copied first — closeWindow mutates windows_, which is being walked.
+    QStringList targets;
+    for (auto it = windows_.constBegin(); it != windows_.constEnd(); ++it) {
+        if (it.value()->server() == server && !it.value()->target().isEmpty()) {
+            targets.append(it.value()->target());
+        }
+    }
+    for (const QString& target : targets) {
+        closeWindow(server, target);
+    }
+
+    if (lastOne) {
+        server->displayName.clear();
+        refreshTree();
+        updateStatusBar();
+        return;
+    }
+
+    // And the status window, then the network itself.
+    const QString statusKey = windowKey(server, QString());
+    if (QMdiSubWindow* sub = subWindows_.take(statusKey)) {
+        mdi_->removeSubWindow(sub);
+        sub->deleteLater();
+    }
+    if (ChatWindow* window = windows_.take(statusKey)) {
+        window->deleteLater();
+    }
+
+    server->bus().unsubscribe(server->token);
+    const bool wasActive = active_ == server;
+    for (auto it = servers_.begin(); it != servers_.end(); ++it) {
+        if (it->get() == server) {
+            servers_.erase(it);
+            break;
+        }
+    }
+    if (wasActive) {
+        active_ = servers_.front().get();
+        activateWindow(statusWindow(active_));
+    }
+    refreshTree();
+    updateStatusBar();
+}
+
 void MainWindow::leaveWindow(ServerConnection* server, const QString& target) {
     if (server == nullptr || target.isEmpty()) {
         return;
@@ -1312,10 +1421,21 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
             } else if constexpr (std::is_same_v<T, Registered>) {
                 appendTo(server, kStatusKey, LineKind::Server, QString(),
                      tr("Registered as %1.").arg(qs(e.nick)));
-                for (const QString& channel : server->pendingJoins) {
-                    server->session().join(channel.toStdString());
+                flushPendingJoins(server);
+                if (!server->pendingJoins.isEmpty()) {
+                    // Held back because the network has not said what it is
+                    // called yet. ISUPPORT usually arrives a line later and
+                    // releases them; this is the backstop for a server that
+                    // never sends NETWORK= at all, where the check cannot be
+                    // made and the joins should go ahead anyway.
+                    QTimer::singleShot(5000, this, [this, server]() {
+                        if (!ownsServer(server) || server->pendingJoins.isEmpty()) {
+                            return;
+                        }
+                        server->expectedNetwork.clear();
+                        flushPendingJoins(server);
+                    });
                 }
-                server->pendingJoins.clear();
                 // The server list's "perform": each line run as if typed in
                 // this network's status window, after the joins. active_ is
                 // pointed here for the duration so the commands land on the
@@ -1518,6 +1638,12 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Numeric>) {
+                if (e.code == 5) {
+                    // ISUPPORT: the network's own name arrives here, which is
+                    // what the restored joins were waiting to be checked
+                    // against.
+                    flushPendingJoins(server);
+                }
                 QStringList params;
                 params.reserve(static_cast<qsizetype>(e.params.size()));
                 for (const std::string& param : e.params) {
@@ -2804,6 +2930,9 @@ void MainWindow::refreshTree() {
                                     : name);
         // The network row activates that network's status window.
         networkItem->setData(0, Qt::UserRole, windowKey(server.get(), QString()));
+        networkItem->setText(1, QStringLiteral("\u2715"));
+        networkItem->setToolTip(1, tr("Disconnect and close this network"));
+        networkItem->setForeground(1, theme_.dim);
         networkItem->setExpanded(true);
         if (server.get() == active_) {
             networkItem->setFont(0, bold);
@@ -2895,11 +3024,28 @@ void MainWindow::saveOpenNetworks() {
                           qs(server->session().config().saslAccount));
         settings.setValue(QStringLiteral("saslPassword"),
                           qs(server->session().config().saslPassword));
+        // The identity this network was dialled with, not just its
+        // credentials. A bouncer tells its networks apart by the user name —
+        // "jonaz/efnet" against "jonaz/ircnet" — so restoring every network
+        // with one shared identity lands them all on whichever network the
+        // bouncer defaults to, and then each one's saved channels are joined
+        // there: every channel on every network, which is exactly what it
+        // looked like.
+        settings.setValue(QStringLiteral("nick"), qs(server->session().config().nick));
+        settings.setValue(QStringLiteral("user"), qs(server->session().config().user));
+        settings.setValue(QStringLiteral("realName"),
+                          qs(server->session().config().realName));
+        QStringList alternatives;
+        for (const std::string& alt : server->session().config().alternativeNicks) {
+            alternatives.append(qs(alt));
+        }
+        settings.setValue(QStringLiteral("alternativeNicks"), alternatives);
         QStringList onConnect;
         for (const std::string& line : server->session().config().connectCommands) {
             onConnect.append(qs(line));
         }
         settings.setValue(QStringLiteral("connectCommands"), onConnect);
+        settings.setValue(QStringLiteral("network"), server->displayName);
         QStringList channels;
         for (const Channel& channel : server->session().network().channels()) {
             channels.append(qs(channel.name()));
@@ -2919,7 +3065,12 @@ void MainWindow::restoreOpenNetworks() {
         QString password;
         QString saslAccount;
         QString saslPassword;
+        QString nick;
+        QString user;
+        QString realName;
+        QStringList alternativeNicks;
         QStringList connectCommands;
+        QString network;
         QStringList channels;
     };
     std::vector<Saved> saved;
@@ -2938,7 +3089,13 @@ void MainWindow::restoreOpenNetworks() {
         s.password = settings.value(QStringLiteral("password")).toString();
         s.saslAccount = settings.value(QStringLiteral("saslAccount")).toString();
         s.saslPassword = settings.value(QStringLiteral("saslPassword")).toString();
+        s.nick = settings.value(QStringLiteral("nick")).toString();
+        s.user = settings.value(QStringLiteral("user")).toString();
+        s.realName = settings.value(QStringLiteral("realName")).toString();
+        s.alternativeNicks =
+            settings.value(QStringLiteral("alternativeNicks")).toStringList();
         s.connectCommands = settings.value(QStringLiteral("connectCommands")).toStringList();
+        s.network = settings.value(QStringLiteral("network")).toString();
         s.channels = settings.value(QStringLiteral("channels")).toStringList();
         saved.push_back(std::move(s));
     }
@@ -2970,10 +3127,28 @@ void MainWindow::restoreOpenNetworks() {
     for (std::size_t i = 0; i < saved.size(); ++i) {
         const Saved& s = saved[i];
         // Each network dials with the shared identity but its own credentials.
+        // The shared identity is the fallback, not the rule: a network that
+        // was dialled with one of its own keeps it, which is what lets two
+        // bouncer networks come back as two networks.
         SessionConfig cfg = baseConfig;
         cfg.password = s.password.toStdString();
         cfg.saslAccount = s.saslAccount.toStdString();
         cfg.saslPassword = s.saslPassword.toStdString();
+        if (!s.nick.isEmpty()) {
+            cfg.nick = s.nick.toStdString();
+        }
+        if (!s.user.isEmpty()) {
+            cfg.user = s.user.toStdString();
+        }
+        if (!s.realName.isEmpty()) {
+            cfg.realName = s.realName.toStdString();
+        }
+        if (!s.alternativeNicks.isEmpty()) {
+            cfg.alternativeNicks.clear();
+            for (const QString& alt : s.alternativeNicks) {
+                cfg.alternativeNicks.push_back(alt.toStdString());
+            }
+        }
         cfg.connectCommands.clear();
         for (const QString& line : s.connectCommands) {
             cfg.connectCommands.push_back(line.toStdString());
@@ -2989,6 +3164,7 @@ void MainWindow::restoreOpenNetworks() {
             server = addServer(cfg, s.host);
         }
         server->pendingJoins += s.channels;
+        server->expectedNetwork = s.network;
         active_ = server;
         connectToServer(s.host, s.port, s.tls);
     }

@@ -15,6 +15,10 @@ Working towards 0.4.0.
 
 ### Added
 
+- **A close mark on each network** in the server list, beside the one on each
+  window: it says goodbye, drops the connection and takes the network's
+  windows with it. The last network is emptied rather than removed — the
+  client needs somewhere to report the next failure.
 - **Three activity colours in the server list.** A channel someone has
   spoken in goes red, one where only events have happened goes blue, and one
   where your own nick was said goes orange. The mark only ever rises, so a
@@ -179,6 +183,16 @@ Working towards 0.4.0.
 
 ### Fixed
 
+- **A restored session no longer joins every network's channels on one of
+  them.** Only the host, port and password were written down for each open
+  network, and a bouncer picks the network from the login it is given — so
+  two networks saved with the same password came back as two connections to
+  the same network, each then joining its own saved list there. The identity
+  a network was dialled with is now saved alongside its credentials, and the
+  name it called itself is saved too: a connection reaching a different
+  network than the one a list was saved for rejoins nothing and says so,
+  naming the field to set. The check waits for ISUPPORT, since a server has
+  not said what it is called when registration completes.
 - **Tab completion never ran.** Qt spends Tab on focus navigation inside
   `QWidget::event()`, before `keyPressEvent` is ever reached, so the edit box
   was never told about the key it was waiting for. Typing `Jo` and pressing

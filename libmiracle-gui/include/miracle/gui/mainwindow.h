@@ -151,6 +151,18 @@ private:
     [[nodiscard]] ChatWindow* findWindow(const QString& target) const;
     ChatWindow* openWindow(ServerConnection* server, const QString& target, WindowKind kind);
     ChatWindow* openWindow(const QString& target, WindowKind kind);
+    /// Sends the channels a restored session asked for — once it is clear
+    /// which network this connection actually reached.
+    void flushPendingJoins(ServerConnection* server);
+
+    /// Whether this network is still open. A deferred callback holds a bare
+    /// pointer, and the network may have been closed in the meantime.
+    [[nodiscard]] bool ownsServer(const ServerConnection* server) const;
+
+    /// Disconnects a network, closes its windows and drops it. The last
+    /// network is emptied rather than dropped — the client needs one.
+    void closeNetwork(ServerConnection* server);
+
     /// Leaves whatever the window is for and closes it: a part for a channel
     /// still joined, a plain close for anything else.
     void leaveWindow(ServerConnection* server, const QString& target);

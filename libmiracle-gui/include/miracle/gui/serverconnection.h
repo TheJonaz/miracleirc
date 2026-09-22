@@ -57,6 +57,12 @@ public:
     bool userQuit = false;
     int reconnectAttempts = 0;
 
+    /// The network this connection is expected to reach, as it called itself
+    /// when the session was saved. Empty when there is nothing to check
+    /// against — a fresh connect, or a network that never announced a name.
+    /// Guards the restored joins: see MainWindow's Registered handler.
+    QString expectedNetwork;
+
     /// Channels to join once this network finishes registering. Per-network,
     /// because several networks can be registering at once on startup — a
     /// single shared list would let the first to register swallow them all.

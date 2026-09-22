@@ -245,7 +245,9 @@ void ChatView::buildEntry(Entry& entry) const {
 
     // Links are detected on the displayed text so that offsets line up with
     // what the layout will paint.
-    entry.links = detectLinks(text.toStdString(), chanTypes_.toStdString());
+    if (line.detectLinks) {
+        entry.links = detectLinks(text.toStdString(), chanTypes_.toStdString());
+    }
     for (const Link& link : entry.links) {
         const int start =
             static_cast<int>(QString::fromStdString(text.toStdString().substr(0, link.begin)).size());
@@ -641,7 +643,31 @@ bool ChatView::findText(const QString& query, bool fresh) {
     return false;
 }
 
+QString ChatView::nickAt(const QPoint& point) const {
+    const Cursor cursor = cursorAt(point);
+    if (!cursor.isValid() || cursor.line >= static_cast<int>(entries_.size())) {
+        return {};
+    }
+    const Entry& entry = entries_[static_cast<std::size_t>(cursor.line)];
+    if (entry.line.source.isEmpty() || cursor.offset >= entry.bodyOffset) {
+        return {};
+    }
+    // The source sits at the end of the run before the body — after the
+    // timestamp and any prefix character. Anything in that run and not in the
+    // timestamp is the nick.
+    const int nickStart = entry.bodyOffset - static_cast<int>(entry.line.source.size()) - 2;
+    return cursor.offset >= nickStart ? entry.line.source : QString();
+}
+
 void ChatView::contextMenuEvent(QContextMenuEvent* event) {
+    // A nick under the pointer takes precedence: what you want from someone's
+    // name is almost never Copy.
+    const QString nick = nickAt(event->pos());
+    if (!nick.isEmpty()) {
+        emit nickMenuRequested(nick, event->globalPos());
+        return;
+    }
+
     QMenu menu(this);
     QAction* copy = menu.addAction(tr("&Copy"));
     copy->setEnabled(hasSelection());

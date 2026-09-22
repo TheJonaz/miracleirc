@@ -2,11 +2,16 @@
 
 #include "miracle/gui/chatwindow.h"
 
+#include "miracle/gui/nicklistview.h"
+
+#include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QShortcut>
 #include <QSplitter>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -26,7 +31,34 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
         // A long topic must not be allowed to widen the window; elide it and
         // put the whole thing in the tooltip.
         topicLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        layout->addWidget(topicLabel_);
+
+        // The topic is also where you change it from: a cog at the end of the
+        // line, rather than remembering that /topic takes the whole new text
+        // and retyping what is already there.
+        topicEdit_ = new QToolButton(this);
+        topicEdit_->setText(QStringLiteral("\u2699"));
+        topicEdit_->setToolTip(tr("Change the topic"));
+        topicEdit_->setAutoRaise(true);
+        topicEdit_->setFocusPolicy(Qt::NoFocus);
+        connect(topicEdit_, &QToolButton::clicked, this, &ChatWindow::promptTopic);
+
+        // And the way out, beside it: leaving a channel should not mean
+        // remembering that the command for it is /part.
+        auto* leave = new QToolButton(this);
+        leave->setText(QStringLiteral("\u2715"));
+        leave->setToolTip(tr("Leave %1 and close this window").arg(target_));
+        leave->setAutoRaise(true);
+        leave->setFocusPolicy(Qt::NoFocus);
+        connect(leave, &QToolButton::clicked, this,
+                [this]() { emit leaveRequested(target_); });
+
+        auto* topicRow = new QHBoxLayout;
+        topicRow->setContentsMargins(0, 0, 0, 0);
+        topicRow->setSpacing(2);
+        topicRow->addWidget(topicLabel_, 1);
+        topicRow->addWidget(topicEdit_);
+        topicRow->addWidget(leave);
+        layout->addLayout(topicRow);
     }
 
     chatView_ = new ChatView(this);
@@ -69,6 +101,17 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
     connect(input_, &InputBox::submitted, this, [this](const QString& text) {
         emit inputSubmitted(target_, text);
     });
+    connect(chatView_, &ChatView::nickMenuRequested, this,
+            [this](const QString& nick, const QPoint& where) {
+                QMenu menu(this);
+                populateNickMenu(
+                    menu, nick, [this](const QString& who) { emit queryRequested(who); },
+                    [this](const QString& who) { emit whoisRequested(who); },
+                    [this](const QString& name, const QString& rest) {
+                        emit nickCommand(target_, name, rest);
+                    });
+                menu.exec(where);
+            });
     connect(chatView_, &ChatView::linkActivated, this, &ChatWindow::linkActivated);
     connect(chatView_, &ChatView::clicked, this, &ChatWindow::focusInput);
 
@@ -150,10 +193,24 @@ void ChatWindow::appendLine(ChatLine line) {
     chatView_->appendLine(std::move(line));
 }
 
+void ChatWindow::promptTopic() {
+    // Seeded with the topic as it stands, so a small correction is a small
+    // edit rather than retyping the whole line — which is what /topic asks
+    // for and why nobody uses it for a fix.
+    bool accepted = false;
+    const QString changed =
+        QInputDialog::getText(this, tr("Topic for %1").arg(target_), tr("Topic:"),
+                              QLineEdit::Normal, topic_, &accepted);
+    if (accepted && changed != topic_) {
+        emit topicChangeRequested(target_, changed);
+    }
+}
+
 void ChatWindow::setTopic(const QString& topic) {
     if (topicLabel_ == nullptr) {
         return;
     }
+    topic_ = topic;
     topicLabel_->setToolTip(topic);
     const QFontMetrics metrics(topicLabel_->font());
     topicLabel_->setText(
@@ -166,16 +223,23 @@ void ChatWindow::setUsers(const std::vector<User>& users, const PrefixMap& prefi
     }
 }
 
-void ChatWindow::setUnread(bool unread, bool highlight) {
-    // A highlight is stickier than ordinary unread traffic: it survives until
-    // the window is actually read, because being mentioned and not noticing
-    // is the failure users care about.
-    const bool changed = unread != unread_ || highlight != highlight_;
-    unread_ = unread;
-    highlight_ = unread ? (highlight_ || highlight) : false;
-    if (changed) {
-        emit activityChanged();
+void ChatWindow::noteActivity(Activity level) {
+    // Only ever upwards. A mention that is then followed by a join must still
+    // read as a mention: being named and not noticing is the failure users
+    // actually care about.
+    if (level <= activity_) {
+        return;
     }
+    activity_ = level;
+    emit activityChanged();
+}
+
+void ChatWindow::clearActivity() {
+    if (activity_ == Activity::None) {
+        return;
+    }
+    activity_ = Activity::None;
+    emit activityChanged();
 }
 
 void ChatWindow::focusInput() {

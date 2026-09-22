@@ -34,6 +34,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <tuple>
+
 namespace miracle::gui {
 
 namespace {
@@ -434,10 +436,47 @@ QWidget* SettingsDialog::buildGeneralPage() {
 
     auto* logGroup = new QGroupBox(tr("Logging"), page);
     auto* logLayout = new QVBoxLayout(logGroup);
-    logLayout->addWidget(boolBox(tr("Log conversations to disk"),
-                                 QStringLiteral("logging/enabled"), false,
-                                 tr("Writes plain-text logs under a logs/ folder beside the "
-                                    "configuration, one file per window.")));
+    auto* logMaster = boolBox(tr("Log conversations to disk"),
+                              QStringLiteral("logging/enabled"), false,
+                              tr("Writes plain-text logs under a logs/ folder beside the "
+                                 "configuration, one file per window, as the lines arrive."));
+    logLayout->addWidget(logMaster);
+
+    // What to keep, one switch each: a channel log is a record of a room, a
+    // query log a conversation, a status log mostly diagnostics. Indented and
+    // disabled together, so it is clear they hang off the switch above.
+    auto* kinds = new QWidget(logGroup);
+    auto* kindsLayout = new QVBoxLayout(kinds);
+    kindsLayout->setContentsMargins(18, 0, 0, 0);
+    for (const auto& kind : {
+             std::make_tuple(tr("Channels"), QStringLiteral("logging/channels"),
+                             tr("Everything said in a channel you are in.")),
+             std::make_tuple(tr("Private queries"), QStringLiteral("logging/queries"),
+                             tr("One-to-one conversations.")),
+             std::make_tuple(tr("Server / status windows"), QStringLiteral("logging/status"),
+                             tr("Numerics, notices and the client's own diagnostics.")),
+         }) {
+        kindsLayout->addWidget(
+            boolBox(std::get<0>(kind), std::get<1>(kind), true, std::get<2>(kind)));
+    }
+    kinds->setEnabled(logMaster->isChecked());
+    connect(logMaster, &QCheckBox::toggled, kinds, &QWidget::setEnabled);
+    logLayout->addWidget(kinds);
+
+    // Where they land, and a way straight to them: a log nobody can find is
+    // one nobody reads.
+    const QDir logDir(QFileInfo(QSettings().fileName()).absolutePath());
+    const QString logPath = logDir.filePath(QStringLiteral("logs"));
+    auto* logWhere = new QLabel(tr("Folder: %1").arg(logPath), logGroup);
+    logWhere->setWordWrap(true);
+    logWhere->setEnabled(false);
+    auto* openLogs = new QPushButton(tr("Open the log folder"), logGroup);
+    connect(openLogs, &QPushButton::clicked, this, [logPath]() {
+        QDir().mkpath(logPath);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(logPath));
+    });
+    logLayout->addWidget(logWhere);
+    logLayout->addWidget(openLogs);
 
     // Starting with the session is a file, not a setting: the desktop
     // environment reads ~/.config/autostart, and nothing the client stores

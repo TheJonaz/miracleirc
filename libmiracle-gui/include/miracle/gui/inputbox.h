@@ -35,6 +35,12 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent* event) override;
 
+    /// Tab completes a nick here, so it must not walk the focus chain.
+    /// QWidget::event() spends Tab on focus navigation *before* it ever
+    /// reaches keyPressEvent, which is why refusing it here is what makes
+    /// completion work at all.
+    bool focusNextPrevChild(bool next) override;
+
     /// Clears the pixels the box covers before the usual painting runs, so a
     /// translucent Base blends onto the desktop rather than onto the opaque
     /// backdrop of the MDI frame the window sits in.

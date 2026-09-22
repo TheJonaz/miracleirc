@@ -5,10 +5,27 @@
 #include <QListWidget>
 #include <QStringList>
 
+#include <functional>
+
 #include "miracle/gui/theme.h"
 #include "miracle/network.h"
 
+class QMenu;
+
 namespace miracle::gui {
+
+/// Fills `menu` with everything a nick is good for: a query, a whois, the
+/// op and voice modes, CTCP, a kick, a ban, an ignore.
+///
+/// Shared so that a nick in the scrollback offers exactly what the same nick
+/// in the member list offers — two menus that drift apart are worse than one
+/// that is slightly wrong. The caller supplies what to do, because the list
+/// and the window reach the command table by different routes.
+void populateNickMenu(QMenu& menu, const QString& nick,
+                      const std::function<void(const QString&)>& query,
+                      const std::function<void(const QString&)>& whois,
+                      const std::function<void(const QString&, const QString&)>& command);
+
 
 /// The channel member list.
 ///

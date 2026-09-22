@@ -56,6 +56,9 @@ const std::vector<Theme::ColorRole>& Theme::colorRoles() {
         {"nickOp", "Op (member list)", &Theme::nickOp},
         {"nickVoice", "Voice (member list)", &Theme::nickVoice},
         {"nickOper", "Owner/admin (member list)", &Theme::nickOper},
+        {"activityMessage", "Activity: someone spoke", &Theme::activityMessage},
+        {"activityEvent", "Activity: event", &Theme::activityEvent},
+        {"activityHighlight", "Activity: your nick", &Theme::activityHighlight},
         {"join", "Join", &Theme::join},
         {"part", "Part / quit / kick", &Theme::part},
         {"notice", "Notice", &Theme::notice},
@@ -125,6 +128,12 @@ Theme Theme::dark() {
     theme.nickOp     = QColor(0x7A, 0xD1, 0x8F);  // op: the green of ownNick
     theme.nickVoice  = QColor(0x8F, 0xB8, 0xE8);  // voice: a soft blue
     theme.nickOper   = QColor(0xC0, 0x94, 0xD8);  // owner/admin: purple
+    // The server list's three activity marks: red for talk, blue for events,
+    // orange for your own nick. Chosen to carry on this ground without
+    // shouting louder than the text they sit beside.
+    theme.activityMessage   = QColor(0xE0, 0x6C, 0x6C);
+    theme.activityEvent     = QColor(0x6C, 0xA8, 0xE0);
+    theme.activityHighlight = QColor(0xE8, 0xA3, 0x3D);
     theme.join = QColor(0x62, 0xA8, 0x76);
     theme.part = QColor(0xC0, 0x7A, 0x7A);
     theme.notice = QColor(0xD8, 0xB0, 0x6A);
@@ -149,6 +158,9 @@ Theme Theme::light() {
     theme.nickOp     = QColor(0x1B, 0x74, 0x3A);  // op: green
     theme.nickVoice  = QColor(0x1E, 0x5C, 0x99);  // voice: blue
     theme.nickOper   = QColor(0x7B, 0x3F, 0x9E);  // owner/admin: purple
+    theme.activityMessage   = QColor(0xC0, 0x39, 0x2B);
+    theme.activityEvent     = QColor(0x1F, 0x6F, 0xB2);
+    theme.activityHighlight = QColor(0xC8, 0x7A, 0x1E);
     theme.join = QColor(0x1F, 0x7A, 0x3D);
     theme.part = QColor(0xA6, 0x33, 0x33);
     theme.notice = QColor(0x8A, 0x54, 0x00);
@@ -189,6 +201,11 @@ Theme Theme::mirc() {
     theme.nickOp     = QColor(0x00, 0x93, 0x00);  // op: green
     theme.nickVoice  = QColor(0x00, 0x00, 0x7F);  // voice: navy
     theme.nickOper   = QColor(0x9C, 0x00, 0x9C);  // owner/admin: purple
+    // From mIRC's own sixteen, like the rest of this theme: maroon, navy and
+    // orange, which read on white without the bright red's glare.
+    theme.activityMessage   = QColor(0x7F, 0x00, 0x00);
+    theme.activityEvent     = QColor(0x00, 0x00, 0x7F);
+    theme.activityHighlight = QColor(0xFC, 0x7F, 0x00);
     theme.join       = QColor(0x00, 0x93, 0x00);  // Join
     theme.notice     = QColor(0x7F, 0x00, 0x00);  // Notice
     theme.action     = QColor(0x9C, 0x00, 0x9C);  // Action
@@ -233,6 +250,9 @@ Theme Theme::northern() {
     theme.nickOp     = QColor(0xF5, 0xC5, 0x42);  // gold: the @ of an op
     theme.nickVoice  = QColor(0x6C, 0xB8, 0x7A);  // green: the + of voice
     theme.nickOper   = QColor(0xB6, 0x8C, 0xF0);  // purple: owner/admin
+    theme.activityMessage   = QColor(0xF7, 0x6E, 0x6E);  // soft red: someone spoke
+    theme.activityEvent     = QColor(0x60, 0xBA, 0xF0);  // accent blue: an event
+    theme.activityHighlight = QColor(0xF0, 0x91, 0x3D);  // orange: your nick
     theme.join       = QColor(0x57, 0x97, 0x6B);  // green
     theme.part       = QColor(0xC0, 0x6E, 0x7A);  // muted red
     theme.notice     = QColor(0xF5, 0xC5, 0x42);  // gold

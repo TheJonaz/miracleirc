@@ -24,6 +24,11 @@ struct ChatLine {
     QString source;          ///< Nick or server name; may be empty.
     QString prefixes;        ///< Status prefixes to show before the nick.
     FormattedText body;
+
+    /// Whether to hunt this line for URLs, channels and addresses. Off for
+    /// lines the client builds out of server replies, where a user@host is a
+    /// hostmask and not an address anyone can write to.
+    bool detectLinks = true;
 };
 
 /// The scrollback view.
@@ -106,6 +111,10 @@ signals:
     /// the edit box, so clicking the scrollback never strands it here.
     void clicked();
 
+    /// The user asked for something from a nick in the scrollback: the same
+    /// actions the member list offers, on someone who may since have left.
+    void nickMenuRequested(const QString& nick, const QPoint& globalPos);
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -116,6 +125,11 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
+    /// The nick the point falls on: a line's `<nick>` is a handle for that
+    /// person, not just text. Empty when the point is in the body, on a line
+    /// nobody said, or past the end.
+    [[nodiscard]] QString nickAt(const QPoint& point) const;
+
     /// A line plus everything derived from it that is worth keeping.
     struct Entry {
         ChatLine line;

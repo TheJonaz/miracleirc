@@ -54,6 +54,14 @@ struct Theme {
     QColor nickVoice;
     QColor nickOper;
 
+    /// The server list's activity marks: a channel where someone has spoken,
+    /// one where only events have happened, and one where the user's own nick
+    /// was said. Three states rather than two, because "someone talked" and
+    /// "someone joined" are worth telling apart at a glance.
+    QColor activityMessage;
+    QColor activityEvent;
+    QColor activityHighlight;
+
     QColor join;
     QColor part;
     QColor notice;

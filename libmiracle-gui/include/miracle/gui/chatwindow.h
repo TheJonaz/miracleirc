@@ -12,6 +12,7 @@
 #include "miracle/gui/theme.h"
 
 class QLabel;
+class QToolButton;
 class QSplitter;
 
 namespace miracle::gui {
@@ -56,12 +57,26 @@ public:
     void appendLine(ChatLine line);
 
     void setTopic(const QString& topic);
+    /// Asks for a new topic, seeded with the current one.
+    void promptTopic();
     void setUsers(const std::vector<User>& users, const PrefixMap& prefixes);
 
     /// Marks the window as having unread traffic, for the tree and title bar.
-    void setUnread(bool unread, bool highlight = false);
-    [[nodiscard]] bool hasUnread() const noexcept { return unread_; }
-    [[nodiscard]] bool hasHighlight() const noexcept { return highlight_; }
+    /// What has happened in this window since it was last read. Ordered, and
+    /// only ever raised: a channel where someone spoke and then someone
+    /// joined still reads as spoken-in, and a mention outranks both.
+    enum class Activity { None, Event, Message, Highlight };
+
+    [[nodiscard]] Activity activity() const noexcept { return activity_; }
+    [[nodiscard]] bool hasUnread() const noexcept { return activity_ != Activity::None; }
+    [[nodiscard]] bool hasHighlight() const noexcept {
+        return activity_ == Activity::Highlight;
+    }
+
+    /// Raises the mark to `level` if it is higher than what is there.
+    void noteActivity(Activity level);
+    /// Drops it back to None — the window has been looked at.
+    void clearActivity();
 
     void focusInput();
 
@@ -77,19 +92,26 @@ signals:
 
     void activityChanged();
 
+    /// The user asked for a new topic on `target`.
+    void topicChangeRequested(const QString& target, const QString& topic);
+
+    /// The user pressed the window's own close mark.
+    void leaveRequested(const QString& target);
+
 private:
     WindowKind kind_;
     QString target_;
     ServerConnection* server_ = nullptr;
 
     QLabel* topicLabel_ = nullptr;
+    QToolButton* topicEdit_ = nullptr;
+    QString topic_;  ///< The full topic, unelided, to seed the editor with.
     ChatView* chatView_ = nullptr;
     NickListView* nickList_ = nullptr;
     InputBox* input_ = nullptr;
     QSplitter* splitter_ = nullptr;
 
-    bool unread_ = false;
-    bool highlight_ = false;
+    Activity activity_ = Activity::None;
     PanelOpacity panelOpacity_;  ///< 100 = solid; carried across theme changes.
 };
 

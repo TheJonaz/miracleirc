@@ -87,6 +87,11 @@ public:
 protected:
     void closeEvent(QCloseEvent* event) override;
 
+    /// Coming back to the client counts as reading the window that is in
+    /// front: its activity mark goes, rather than sitting there coloured
+    /// while the user looks straight at it.
+    void changeEvent(QEvent* event) override;
+
 private:
     void buildMenus();
     void buildToolBar();
@@ -146,6 +151,9 @@ private:
     [[nodiscard]] ChatWindow* findWindow(const QString& target) const;
     ChatWindow* openWindow(ServerConnection* server, const QString& target, WindowKind kind);
     ChatWindow* openWindow(const QString& target, WindowKind kind);
+    /// Leaves whatever the window is for and closes it: a part for a channel
+    /// still joined, a plain close for anything else.
+    void leaveWindow(ServerConnection* server, const QString& target);
     void closeWindow(ServerConnection* server, const QString& target);
     void closeWindow(const QString& target);
     void activateWindow(ChatWindow* window);
@@ -198,6 +206,10 @@ private:
     void cmdNames(const QString& target, const QString& rest);
     void cmdList(const QString& target, const QString& rest);
     void cmdInvite(const QString& target, const QString& rest);
+    void cmdBan(const QString& target, const QString& rest);
+    void cmdUnban(const QString& target, const QString& rest);
+    void setBan(const QString& target, const QString& rest, bool on);
+    void cmdKickban(const QString& target, const QString& rest);
     void cmdKick(const QString& target, const QString& rest);
     void cmdMode(const QString& target, const QString& rest);
     void cmdOp(const QString& target, const QString& rest);
@@ -327,9 +339,15 @@ private:
     /// target-only overload acts on the active network.
     void appendTo(ServerConnection* server, const QString& target, LineKind kind,
                   const QString& source, const QString& text,
-                  const QString& prefixes = QString());
+                  const QString& prefixes = QString(), bool detectLinks = true);
     void appendTo(const QString& target, LineKind kind, const QString& source,
-                  const QString& text, const QString& prefixes = QString());
+                  const QString& text, const QString& prefixes = QString(),
+                  bool detectLinks = true);
+
+    /// The status prefix (@, +, …) `nick` carries in `channel` on this
+    /// network, or empty when they carry none or it is not a channel.
+    [[nodiscard]] QString prefixIn(ServerConnection* server, const QString& channel,
+                                   const QString& nick) const;
     void appendToAll(ServerConnection* server, const std::vector<std::string>& targets,
                      LineKind kind, const QString& source, const QString& text);
 

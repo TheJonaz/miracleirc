@@ -30,7 +30,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QEvent>
 #include <QFileInfo>
+#include <QHeaderView>
 #include <QRegularExpression>
 #include <QSystemTrayIcon>
 #include <QIcon>
@@ -475,6 +477,17 @@ void MainWindow::buildTree() {
     tree_->setIndentation(12);
     tree_->setRootIsDecorated(true);
 
+    // A second column holding nothing but a close mark. Drawn as an item
+    // rather than a widget per row: the tree is rebuilt on every line that
+    // arrives, and a busy channel would spend that rebuild making and
+    // destroying buttons.
+    tree_->setColumnCount(2);
+    // stretchLastSection is on by default and would hand the spare room to
+    // the close column, squeezing the names into an ellipsis.
+    tree_->header()->setStretchLastSection(false);
+    tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+
     // The row carries the window's own map key — network-scoped — so a click
     // finds the right window even when another network is the active one.
     connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item, int) {
@@ -483,11 +496,17 @@ void MainWindow::buildTree() {
             activateWindow(window);
         }
     });
-    connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
-        if (ChatWindow* window =
-                windows_.value(item->data(0, Qt::UserRole).toString(), nullptr)) {
-            activateWindow(window);
+    connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
+        const QString key = item->data(0, Qt::UserRole).toString();
+        ChatWindow* window = windows_.value(key, nullptr);
+        if (window == nullptr) {
+            return;
         }
+        if (column == 1 && !item->text(1).isEmpty()) {
+            leaveWindow(window->server(), window->target());
+            return;
+        }
+        activateWindow(window);
     });
 }
 
@@ -963,6 +982,16 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
 
     connect(window, &ChatWindow::inputSubmitted, this, &MainWindow::handleInput);
     connect(window, &ChatWindow::activityChanged, this, &MainWindow::refreshTree);
+    connect(window, &ChatWindow::leaveRequested, this,
+            [this, server](const QString& where) { leaveWindow(server, where); });
+    connect(window, &ChatWindow::topicChangeRequested, this,
+            [this, server](const QString& where, const QString& topic) {
+                ServerConnection* previous = active_;
+                active_ = server;
+                active_->session().sendCommand(
+                    "TOPIC", {where.toStdString(), topic.toStdString()}, true);
+                active_ = previous;
+            });
     connect(window, &ChatWindow::linkActivated, this,
             [](const QString& url) { QDesktopServices::openUrl(QUrl(url)); });
     connect(window, &ChatWindow::queryRequested, this, [this, server](const QString& nick) {
@@ -996,6 +1025,25 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
 }
 ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
     return openWindow(active_, target, kind);
+}
+
+void MainWindow::leaveWindow(ServerConnection* server, const QString& target) {
+    if (server == nullptr || target.isEmpty()) {
+        return;
+    }
+    // A channel we are on is parted, and the Parted event closes the window
+    // when the server confirms it — leaving by closing the window would sit
+    // in the channel with nothing on screen to show for it. Anything else,
+    // including a channel we have already been thrown out of, just closes.
+    const bool joined = server->session().network().channel(target.toStdString()) != nullptr;
+    if (joined) {
+        ServerConnection* previous = active_;
+        active_ = server;
+        cmdPart(target, QString());
+        active_ = previous;
+        return;
+    }
+    closeWindow(server, target);
 }
 
 void MainWindow::closeWindow(ServerConnection* server, const QString& target) {
@@ -1033,7 +1081,7 @@ void MainWindow::activateWindow(ChatWindow* window) {
         }
         mdi_->setActiveSubWindow(sub);
     }
-    window->setUnread(false);
+    window->clearActivity();
     window->focusInput();
     updateConnectAction();
     updateStatusBar();
@@ -1047,8 +1095,51 @@ ChatWindow* MainWindow::activeWindow() const {
 
 // --- output ---------------------------------------------------------------
 
+namespace {
+
+/// Which mark a line of this kind leaves on an unread window. Talk and events
+/// are told apart because they are worth different attention: a channel where
+/// someone is speaking is one to look at, a channel where someone joined
+/// usually is not. What we say ourselves leaves no mark at all.
+ChatWindow::Activity activityFor(LineKind kind, bool mention) {
+    if (mention) {
+        return ChatWindow::Activity::Highlight;
+    }
+    switch (kind) {
+        case LineKind::Message:
+        case LineKind::Action:
+        case LineKind::Notice:
+            return ChatWindow::Activity::Message;
+        case LineKind::OwnMessage:
+        case LineKind::Raw:
+            return ChatWindow::Activity::None;
+        default:
+            return ChatWindow::Activity::Event;
+    }
+}
+
+}  // namespace
+
+QString MainWindow::prefixIn(ServerConnection* server, const QString& channel,
+                             const QString& nick) const {
+    if (server == nullptr || channel.isEmpty() || nick.isEmpty()) {
+        return {};
+    }
+    const Channel* model = server->session().network().channel(channel.toStdString());
+    if (model == nullptr) {
+        return {};
+    }
+    const User* user = model->findUser(nick.toStdString(), server->session().network().caseMapping());
+    if (user == nullptr) {
+        return {};
+    }
+    const char highest = server->session().network().isupport().prefixes().highest(user->prefixes);
+    return highest == '\0' ? QString() : QString(QChar::fromLatin1(highest));
+}
+
 void MainWindow::appendTo(ServerConnection* server, const QString& target, LineKind kind,
-                          const QString& source, const QString& text, const QString& prefixes) {
+                          const QString& source, const QString& text, const QString& prefixes,
+                          bool detectLinks) {
     ChatWindow* window = findWindow(server, target);
     if (window == nullptr) {
         // Anything with nowhere to go lands in the network's status window
@@ -1064,7 +1155,13 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     line.timestamp = nextLineTime_.isValid() ? nextLineTime_ : QDateTime::currentDateTime();
     line.kind = kind;
     line.source = source;
-    line.prefixes = prefixes;
+    // What we say carries the same status prefix as what anyone else says.
+    // The echo is built here rather than at each of the places that speak, so
+    // /me, /say, a bare line and a script all get it alike.
+    line.prefixes = (prefixes.isEmpty() && kind == LineKind::OwnMessage)
+                        ? prefixIn(server, target, source)
+                        : prefixes;
+    line.detectLinks = detectLinks;
     line.body = formatted(text);
     const QDateTime when = line.timestamp;
     window->appendLine(std::move(line));
@@ -1074,8 +1171,12 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     const bool mention =
         kind == LineKind::Message &&
         text.contains(qs(server->session().network().myNick()), Qt::CaseInsensitive);
-    if (window != activeWindow()) {
-        window->setUnread(true, mention);
+    // Marked unless the user is looking at it: another window in front, or
+    // the client not in front of anything. The second half is what makes the
+    // mark on the window you left open mean something — and changeEvent
+    // clears it the moment you come back to it.
+    if (window != activeWindow() || !isActiveWindow()) {
+        window->noteActivity(activityFor(kind, mention));
     }
 
     // A desktop notification when something worth looking up from another
@@ -1092,8 +1193,8 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     }
 }
 void MainWindow::appendTo(const QString& target, LineKind kind, const QString& source,
-                          const QString& text, const QString& prefixes) {
-    appendTo(active_, target, kind, source, text, prefixes);
+                          const QString& text, const QString& prefixes, bool detectLinks) {
+    appendTo(active_, target, kind, source, text, prefixes, detectLinks);
 }
 
 void MainWindow::appendToAll(ServerConnection* server, const std::vector<std::string>& targets,
@@ -1132,7 +1233,20 @@ void MainWindow::notify(const QString& title, const QString& body) {
 
 void MainWindow::logLine(ServerConnection* server, const QString& target, const QDateTime& when,
                          LineKind kind, const QString& source, const QString& text) {
-    if (!QSettings().value(QStringLiteral("logging/enabled"), false).toBool()) {
+    QSettings settings;
+    if (!settings.value(QStringLiteral("logging/enabled"), false).toBool()) {
+        return;
+    }
+    // Channels, private queries and the server's own chatter are three
+    // different things to want kept: a channel log is a record of a room, a
+    // query log is a conversation, and a status log is mostly diagnostics.
+    // Each is its own switch, and all three are on once logging is.
+    const ChatWindow* window = findWindow(server, target.isEmpty() ? kStatusKey : target);
+    const WindowKind kind_of = window != nullptr ? window->kind() : WindowKind::Status;
+    const char* key = kind_of == WindowKind::Channel  ? "logging/channels"
+                      : kind_of == WindowKind::Query  ? "logging/queries"
+                                                      : "logging/status";
+    if (!settings.value(QString::fromLatin1(key), true).toBool()) {
         return;
     }
 
@@ -1150,7 +1264,7 @@ void MainWindow::logLine(ServerConnection* server, const QString& target, const 
     // the display name, which starts as the host and becomes the network name
     // once known — using that would split one network's log across two folders.
     const QString network = server->host.isEmpty() ? server->displayName : server->host;
-    const QDir base(QFileInfo(QSettings().fileName()).absolutePath());
+    const QDir base(QFileInfo(settings.fileName()).absolutePath());
     const QString dir = base.filePath(QStringLiteral("logs/%1").arg(sanitise(network)));
     QDir().mkpath(dir);
 
@@ -1521,6 +1635,12 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"list", "/list [pattern]", "ask the server for its channel list",
          &MainWindow::cmdList},
         {"invite", "/invite <nick> [#channel]", "invite someone in", &MainWindow::cmdInvite},
+        {"ban b", "/ban [#channel] <nick|mask>", "ban a nick or mask from a channel",
+         &MainWindow::cmdBan},
+        {"unban", "/unban [#channel] <nick|mask>", "lift a ban",
+         &MainWindow::cmdUnban},
+        {"kickban kb", "/kickban [#channel] <nick> [reason]", "ban then kick",
+         &MainWindow::cmdKickban},
         {"kick k", "/kick [#channel] <nick> [reason]", "remove someone from a channel",
          &MainWindow::cmdKick},
         {"mode", "/mode [target] <modes> [args]", "set modes", &MainWindow::cmdMode},
@@ -1847,6 +1967,66 @@ void MainWindow::cmdInvite(const QString& target, const QString& rest) {
         return;
     }
     active_->session().sendCommand("INVITE", {nick.toStdString(), channel.toStdString()});
+}
+
+namespace {
+
+/// A ban needs a mask, and what people type is a nick. A bare word with none
+/// of the mask punctuation in it becomes `nick!*@*` — the narrowest ban that
+/// matches the person rather than the host, which is the one a client should
+/// pick on its own. Anything already shaped like a mask is left alone.
+QString banMask(const QString& who) {
+    const QString trimmed = who.trimmed();
+    if (trimmed.contains(QLatin1Char('!')) || trimmed.contains(QLatin1Char('@')) ||
+        trimmed.contains(QLatin1Char('*'))) {
+        return trimmed;
+    }
+    return trimmed + QStringLiteral("!*@*");
+}
+
+}  // namespace
+
+void MainWindow::cmdBan(const QString& target, const QString& rest) {
+    setBan(target, rest, true);
+}
+
+void MainWindow::cmdUnban(const QString& target, const QString& rest) {
+    setBan(target, rest, false);
+}
+
+void MainWindow::setBan(const QString& target, const QString& rest, bool on) {
+    QString remainder = rest;
+    const QString channel =
+        channelFor(target, remainder, on ? QStringLiteral("ban") : QStringLiteral("unban"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    const auto [who, ignored] = firstWord(remainder);
+    static_cast<void>(ignored);
+    if (who.isEmpty()) {
+        usageError(target, on ? QStringLiteral("ban") : QStringLiteral("unban"));
+        return;
+    }
+    active_->session().sendCommand(
+        "MODE", {channel.toStdString(), on ? "+b" : "-b", banMask(who).toStdString()});
+}
+
+void MainWindow::cmdKickban(const QString& target, const QString& rest) {
+    // Ban first, then kick: the other way round leaves a gap in which they
+    // can come straight back, which is the whole reason for doing both.
+    QString remainder = rest;
+    const QString channel = channelFor(target, remainder, QStringLiteral("kickban"));
+    if (channel.isEmpty()) {
+        return;
+    }
+    const auto [nick, reason] = firstWord(remainder);
+    if (nick.isEmpty()) {
+        usageError(target, QStringLiteral("kickban"));
+        return;
+    }
+    const QString scoped = channel + QLatin1Char(' ') + nick;
+    cmdBan(target, scoped);
+    cmdKick(target, reason.isEmpty() ? scoped : scoped + QLatin1Char(' ') + reason);
 }
 
 void MainWindow::cmdKick(const QString& target, const QString& rest) {
@@ -2281,7 +2461,12 @@ void MainWindow::runWhois(const QString& target, const QString& nick) {
     }
     whoisTarget_ = target;
     whoisOutstanding_ = true;
-    active_->session().sendCommand("WHOIS", {nick.trimmed().toStdString()});
+    // "WHOIS nick nick", not "WHOIS nick": the two-argument form routes the
+    // question through the server the user is actually on, which is the only
+    // one that knows their idle time and signon — a remote server answers the
+    // one-argument form without either.
+    const std::string who = nick.trimmed().toStdString();
+    active_->session().sendCommand("WHOIS", {who, who});
 }
 
 namespace {
@@ -2317,8 +2502,10 @@ bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringLi
     // appendTo falls back to the status window on its own if that window has
     // been closed in the meantime.
     const QString where = whoisOutstanding_ ? whoisTarget_ : kStatusKey;
+    // No link hunting in a whois: the user@host it prints is a hostmask, and
+    // an address nobody can write to should not look like one.
     const auto line = [&](const QString& body) {
-        appendTo(where, LineKind::Server, QString(), body);
+        appendTo(where, LineKind::Server, QString(), body, QString(), false);
     };
 
     switch (code) {
@@ -2639,14 +2826,28 @@ void MainWindow::refreshTree() {
             auto* item = new QTreeWidgetItem(networkItem);
             item->setText(0, window->target());
             item->setData(0, Qt::UserRole, windowKey(server.get(), window->target()));
-            // Unread traffic goes bold; being mentioned goes bold and coloured,
-            // because that is the one a user must not miss.
-            if (window->hasHighlight()) {
-                item->setFont(0, bold);
-                item->setForeground(0, theme_.error);
-            } else if (window->hasUnread()) {
-                item->setFont(0, bold);
-                item->setForeground(0, theme_.join);
+            item->setText(1, QStringLiteral("\u2715"));
+            item->setToolTip(1, window->kind() == WindowKind::Channel
+                                    ? tr("Leave %1 and close the window").arg(window->target())
+                                    : tr("Close this window"));
+            item->setForeground(1, theme_.dim);
+            // Anything unread goes bold; the colour says what kind of unread
+            // it is — someone spoke, something happened, or you were named.
+            switch (window->activity()) {
+                case ChatWindow::Activity::Highlight:
+                    item->setFont(0, bold);
+                    item->setForeground(0, theme_.activityHighlight);
+                    break;
+                case ChatWindow::Activity::Message:
+                    item->setFont(0, bold);
+                    item->setForeground(0, theme_.activityMessage);
+                    break;
+                case ChatWindow::Activity::Event:
+                    item->setFont(0, bold);
+                    item->setForeground(0, theme_.activityEvent);
+                    break;
+                case ChatWindow::Activity::None:
+                    break;
             }
         }
     }
@@ -3321,6 +3522,16 @@ void MainWindow::offerRestart() {
         appendTo(kStatusKey, LineKind::Error, QString(),
                  tr("Could not restart automatically — quit and start %1 "
                     "again to run the new version.").arg(kDisplayName));
+    }
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() != QEvent::ActivationChange || !isActiveWindow()) {
+        return;
+    }
+    if (ChatWindow* window = activeWindow()) {
+        window->clearActivity();
     }
 }
 

@@ -35,6 +35,11 @@ void InputBox::setCompletionSuffix(QString suffix) {
     completionSuffix_ = std::move(suffix);
 }
 
+bool InputBox::focusNextPrevChild(bool next) {
+    static_cast<void>(next);
+    return false;
+}
+
 void InputBox::paintEvent(QPaintEvent* event) {
     // Source with a fully transparent fill: it punches a hole rather than
     // painting a colour, and QLineEdit then draws its panel — Base, carrying

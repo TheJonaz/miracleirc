@@ -15,6 +15,29 @@ Working towards 0.3.0.
 
 ### Added
 
+- **Three activity colours in the server list.** A channel someone has
+  spoken in goes red, one where only events have happened goes blue, and one
+  where your own nick was said goes orange. The mark only ever rises, so a
+  mention followed by a join still reads as a mention, and it clears when you
+  look at the window — including when you come back to the client and the
+  channel is already in front. All three colours are editable under Settings
+  → Display → Colours.
+- **Nicks in the scrollback are handles.** Right-clicking the `<nick>` on a
+  line offers what the member list offers: a query, a whois, op and voice,
+  CTCP, kick, ban, kick-and-ban, ignore. The two menus are built from one
+  function, so they cannot drift apart.
+- **`/ban`, `/unban` and `/kickban`.** A bare nick becomes `nick!*@*` — the
+  narrowest mask that matches the person rather than their host; anything
+  already shaped like a mask is left alone. `/kickban` bans first and kicks
+  second, so there is no gap to walk back through.
+- **A cog on the topic bar**, which opens the topic seeded with what it says
+  now — a small correction is a small edit rather than retyping the line.
+- **A close mark on every window**, in the server list and on the channel
+  window's own topic bar. A channel you are still in is parted first; a query
+  or a channel you have already left just closes.
+- **Logging you can aim.** Channels, private queries and server windows are
+  three switches under Settings → General, all on once logging is, with the
+  folder shown and a button that opens it.
 - **A notepad, on the toolbar.** A scratch pad for whatever is worth keeping
   from a conversation — a nick, a command, a line to come back to. It writes
   to `notes.txt` beside the configuration as you type, rather than on a Save
@@ -156,6 +179,22 @@ Working towards 0.3.0.
 
 ### Fixed
 
+- **Tab completion never ran.** Qt spends Tab on focus navigation inside
+  `QWidget::event()`, before `keyPressEvent` is ever reached, so the edit box
+  was never told about the key it was waiting for. Typing `Jo` and pressing
+  Tab now cycles Jonaz, Jonathan, Joakim as it was always meant to.
+- **Your own nick wears its `@` or `+`.** Everyone else's line carried the
+  status prefix they hold in the channel; the echo of your own did not,
+  because it was built without looking your membership up. It is now built
+  where every other line is, so `/me`, `/say`, a bare line and a script all
+  get it alike.
+- **A hostmask in a `/whois` is no longer a mailto link.** `user@host.tld` is
+  an address everywhere else, and in a whois it is a hostmask nobody can
+  write to. Lines the client builds out of server replies are no longer hunted
+  for links.
+- **`/whois` asks for the idle time.** It sent `WHOIS nick`, which a remote
+  server answers without idle or signon time; it now sends `WHOIS nick nick`,
+  the form that routes the question through the server the user is on.
 - **The status bar stays solid.** It is chrome, not a panel, and was never
   meant to be see-through — but a window carrying an alpha channel paints no
   background of its own, and the bar did not fill one either, so the desktop

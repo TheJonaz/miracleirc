@@ -15,6 +15,10 @@ Working towards 0.5.1.
 
 ### Added
 
+- **The window in front says so**, with a one-pixel line in the theme's
+  selection colour around its edge. It reads best where it is needed most —
+  tiled or cascaded windows, where several are visible at once and the frame
+  the style draws is easy to miss.
 - **Share a screenshot or a file**, from a button on the toolbar: pick a
   region of the desktop, grab the whole thing, grab this window, or choose a
   file. It goes to a media host and the link lands in the edit box, ready to
@@ -191,6 +195,12 @@ Working towards 0.5.1.
 
 ### Fixed
 
+- **Closing a window no longer scatters the rest.** Taking the maximised
+  window out of the MDI area drops every other window back to the small
+  geometry it was born with, so closing a channel left what remained as a
+  handful of little frames — a quartered window where there had been one.
+  Whichever window takes over is put back to full size, and only when the
+  one that went was maximised, so a deliberate Window → Tile still stands.
 - **A restored session no longer joins every network's channels on one of
   them.** Only the host, port and password were written down for each open
   network, and a bouncer picks the network from the login it is given — so

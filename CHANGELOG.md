@@ -15,6 +15,14 @@ Working towards 0.4.1.
 
 ### Added
 
+- **Share a screenshot or a file**, from a button on the toolbar: pick a
+  region of the desktop, grab the whole thing, grab this window, or choose a
+  file. It goes to a media host and the link lands in the edit box, ready to
+  send with a caption around it. Pasting a picture into the edit box does the
+  same, which is how most screenshots arrive. The host is
+  media.thern.io by default — the one NorthernIRC uses — but the endpoint,
+  token and field name are settings under Settings → Sharing, so anything
+  that takes a multipart POST and answers with a URL will do.
 - **A close mark on each network** in the server list, beside the one on each
   window: it says goodbye, drops the connection and takes the network's
   windows with it. The last network is emptied rather than removed — the

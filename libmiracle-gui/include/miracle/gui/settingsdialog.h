@@ -62,6 +62,7 @@ private:
     PanelOpacity opacity_;
 
     [[nodiscard]] QWidget* buildIdentPage();
+    [[nodiscard]] QWidget* buildMediaPage();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme,
                                            const Theme& themeColors);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);

@@ -40,7 +40,9 @@ qt_add_resources(miracle-app "toolbar"
         "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/favourites_24.png"
         "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/favourites_48.png"
         "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/notes_24.png"
-        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/notes_48.png")
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/notes_48.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/upload_24.png"
+        "${PROJECT_SOURCE_DIR}/libmiracle-gui/resources/icons/upload_48.png")
 
 target_link_libraries(miracle-app
     PRIVATE miracle-gui Qt6::Core Qt6::Widgets miracle_qt_warnings)

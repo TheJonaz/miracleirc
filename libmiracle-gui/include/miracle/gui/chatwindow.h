@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QString>
+#include <QImage>
 #include <QWidget>
 
 #include "miracle/gui/panelopacity.h"
@@ -80,6 +81,11 @@ public:
 
     void focusInput();
 
+    /// Drops `text` into the edit box at the caret, spaced off whatever is
+    /// already there, and puts the focus back. What an upload does with the
+    /// link it got.
+    void insertIntoInput(const QString& text);
+
 signals:
     void inputSubmitted(const QString& target, const QString& text);
     void linkActivated(const QString& url);
@@ -97,6 +103,9 @@ signals:
 
     /// The user pressed the window's own close mark.
     void leaveRequested(const QString& target);
+
+    /// A picture was pasted into this window's edit box.
+    void imagePasted(const QImage& image);
 
 private:
     WindowKind kind_;

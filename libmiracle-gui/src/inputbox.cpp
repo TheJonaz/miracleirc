@@ -2,6 +2,8 @@
 
 #include "miracle/gui/inputbox.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QKeyEvent>
 #include <QPainter>
 
@@ -78,6 +80,14 @@ void InputBox::keyPressEvent(QKeyEvent* event) {
 
         default:
             break;
+    }
+
+    if (event->matches(QKeySequence::Paste)) {
+        const QImage image = QApplication::clipboard()->image();
+        if (!image.isNull()) {
+            emit imagePasted(image);
+            return;
+        }
     }
 
     if (event->modifiers().testFlag(Qt::ControlModifier)) {

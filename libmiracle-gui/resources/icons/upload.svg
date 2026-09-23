@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Share: a picture leaving for the web. A framed photo — white mount, a
+     blue sky and a hill, the way a picture is drawn at this size — with an
+     arrow rising out of it, in the accent blue the links use. Drawn to read
+     as "send this somewhere" rather than as a camera, because the button
+     also takes files that are not photographs. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <rect x="3.5" y="9.5" width="20" height="17" rx="2"
+        fill="#ffffff" stroke="#5b6470" stroke-width="1.4"/>
+  <rect x="5.5" y="11.5" width="16" height="13" rx="1" fill="#bfe0f7"/>
+  <circle cx="10" cy="15.5" r="1.9" fill="#f5c542"/>
+  <path d="M5.5 24.5 L11 18 L15 22 L18 19.5 L21.5 24.5 Z" fill="#5b8f62"/>
+  <g stroke="#2f7fd6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M24 20 V7"/>
+    <path d="M19.5 11.5 L24 6.5 L28.5 11.5"/>
+  </g>
+</svg>

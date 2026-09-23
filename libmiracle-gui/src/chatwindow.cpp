@@ -98,6 +98,7 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
     findNext->setContext(Qt::WidgetWithChildrenShortcut);
     connect(findNext, &QShortcut::activated, this, [this]() { chatView_->findAgain(); });
 
+    connect(input_, &InputBox::imagePasted, this, &ChatWindow::imagePasted);
     connect(input_, &InputBox::submitted, this, [this](const QString& text) {
         emit inputSubmitted(target_, text);
     });
@@ -240,6 +241,17 @@ void ChatWindow::clearActivity() {
     }
     activity_ = Activity::None;
     emit activityChanged();
+}
+
+void ChatWindow::insertIntoInput(const QString& text) {
+    const QString existing = input_->text();
+    const bool needsSpace = !existing.isEmpty() &&
+                            !existing.at(input_->cursorPosition() > 0
+                                             ? input_->cursorPosition() - 1
+                                             : 0)
+                                 .isSpace();
+    input_->insert(needsSpace ? QLatin1Char(' ') + text : text);
+    input_->setFocus();
 }
 
 void ChatWindow::focusInput() {

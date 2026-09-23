@@ -42,6 +42,7 @@ class Connection;
 namespace miracle::gui {
 
 class NotesWindow;
+class MediaUploader;
 
 class ChannelListDialog;
 class DccManager;
@@ -313,6 +314,20 @@ private:
     /// window's panels, leaving the menu, toolbar and status bar solid. Below
     /// 100 the window is translucent and the desktop shows through the panels.
     void showNotes();
+
+    /// The share button's four ways in: a file from disk, a rectangle of the
+    /// desktop, the whole desktop, or this window. All four end in
+    /// uploadImage/uploadBytes.
+    void uploadFromDisk();
+    void shootRegion();
+    void shootDesktop();
+    void shootThisWindow();
+    void uploadImage(const QPixmap& shot);
+    void uploadBytes(const QByteArray& bytes, const QString& filename, const QString& type);
+
+    /// Puts `url` where the user can send it: into the window in front, at
+    /// the caret, or straight out when the setting says so.
+    void deliverUploadedLink(const QUrl& url);
     void applyPanelOpacity();
 
     /// Where the window sat on the desktop, kept across runs. Saved when the
@@ -419,6 +434,8 @@ private:
     Theme theme_;
     QString themeName_ = QStringLiteral("dark");
     NotesWindow* notesWindow_ = nullptr;  ///< Made on first use, then kept.
+    MediaUploader* uploader_ = nullptr;   ///< Made on first use, then kept.
+    QAction* uploadAction_ = nullptr;     ///< Disabled while an upload runs.
     PanelOpacity panelOpacity_;  ///< Per-panel translucency; 100 = solid.
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;

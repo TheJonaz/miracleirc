@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QImage>
 #include <QLineEdit>
 #include <QStringList>
 
@@ -31,6 +32,11 @@ public:
 
 signals:
     void submitted(const QString& text);
+
+    /// Ctrl+V with a picture on the clipboard rather than text. Pasting a
+    /// screenshot is how most people share one, so it goes to the uploader
+    /// instead of landing as nothing.
+    void imagePasted(const QImage& image);
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;

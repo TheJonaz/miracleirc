@@ -7,6 +7,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -37,6 +39,7 @@
 #include <QSystemTrayIcon>
 #include <QIcon>
 #include <QMenu>
+#include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QSettings>
 #include <QToolButton>
@@ -49,7 +52,9 @@
 #include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
 #include "miracle/gui/dccmanager.h"
+#include "miracle/gui/mediauploader.h"
 #include "miracle/gui/noteswindow.h"
+#include "miracle/gui/screenshot.h"
 #include "miracle/gui/serverlistdialog.h"
 #include "miracle/gui/settingsdialog.h"
 #include "miracle/gui/updatechecker.h"
@@ -600,6 +605,23 @@ void MainWindow::buildToolBar() {
     channels->setToolTip(tr("Channel list (/list)"));
     connect(channels, &QAction::triggered, this, &MainWindow::requestChannelList);
 
+    auto* uploadButton = new QToolButton(bar);
+    uploadButton->setIcon(toolIcon(QStringLiteral("upload")));
+    uploadButton->setToolTip(tr("Share a picture or a file"));
+    uploadButton->setPopupMode(QToolButton::InstantPopup);
+    auto* uploadMenu = new QMenu(uploadButton);
+    connect(uploadMenu->addAction(tr("Screenshot: pick a &region...")), &QAction::triggered,
+            this, &MainWindow::shootRegion);
+    connect(uploadMenu->addAction(tr("Screenshot: the whole &desktop")), &QAction::triggered,
+            this, &MainWindow::shootDesktop);
+    connect(uploadMenu->addAction(tr("Screenshot: &this window")), &QAction::triggered, this,
+            &MainWindow::shootThisWindow);
+    uploadMenu->addSeparator();
+    connect(uploadMenu->addAction(tr("Upload a &file...")), &QAction::triggered, this,
+            &MainWindow::uploadFromDisk);
+    uploadButton->setMenu(uploadMenu);
+    uploadAction_ = bar->addWidget(uploadButton);
+
     QAction* notes = bar->addAction(toolIcon(QStringLiteral("notes")), tr("Notes"));
     notes->setToolTip(tr("Notes — a scratch pad kept beside the configuration"));
     connect(notes, &QAction::triggered, this, &MainWindow::showNotes);
@@ -771,6 +793,140 @@ void MainWindow::showNotes() {
     notesWindow_->show();
     notesWindow_->raise();
     notesWindow_->activateWindow();
+}
+
+namespace {
+
+/// How long to stay out of the picture before grabbing it. Hiding a window
+/// is a request to the window manager, not an instant: at 250ms the desktop
+/// behind had not been repainted yet and the client was still in its own
+/// screenshot. Long enough to be gone, short enough not to feel like a wait.
+constexpr int kHideForShotMs = 500;
+
+}  // namespace
+
+void MainWindow::uploadFromDisk() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Upload a file"), QDir::homePath(),
+        tr("Pictures (*.png *.jpg *.jpeg *.gif *.webp *.avif *.svg *.bmp);;"
+           "Everything the host takes (*.png *.jpg *.jpeg *.gif *.webp *.avif *.svg *.bmp "
+           "*.mp4 *.webm *.mov *.mp3 *.ogg *.wav *.flac *.pdf *.zip *.gz *.tar *.xz *.zst);;"
+           "All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Could not read %1: %2").arg(path, file.errorString()));
+        return;
+    }
+    const QByteArray bytes = file.readAll();
+    uploadBytes(bytes, QFileInfo(path).fileName(),
+                QMimeDatabase().mimeTypeForFileNameAndData(path, bytes).name());
+}
+
+void MainWindow::shootRegion() {
+    // Out of the way first: what is being shared is almost never this window,
+    // and the frozen picture the overlay selects from is taken after the hide.
+    hide();
+    QTimer::singleShot(kHideForShotMs, this, [this]() {
+        const QPixmap shot = ScreenshotOverlay::pick();
+        show();
+        raise();
+        QMainWindow::activateWindow();  // the overload below takes a ChatWindow
+        uploadImage(shot);
+    });
+}
+
+void MainWindow::shootDesktop() {
+    hide();
+    QTimer::singleShot(kHideForShotMs, this, [this]() {
+        const QPixmap shot = grabDesktop();
+        show();
+        raise();
+        QMainWindow::activateWindow();  // the overload below takes a ChatWindow
+        uploadImage(shot);
+    });
+}
+
+void MainWindow::shootThisWindow() {
+    uploadImage(grab());
+}
+
+void MainWindow::uploadImage(const QPixmap& shot) {
+    if (shot.isNull()) {
+        return;  // cancelled, or a platform that will not let us grab
+    }
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    // PNG: a screenshot is flat colour and text, which PNG keeps sharp and
+    // JPEG smears. The host names the file itself anyway.
+    shot.save(&buffer, "PNG");
+    buffer.close();
+    uploadBytes(bytes,
+                QStringLiteral("screenshot-%1.png")
+                    .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))),
+                QStringLiteral("image/png"));
+}
+
+void MainWindow::uploadBytes(const QByteArray& bytes, const QString& filename,
+                             const QString& type) {
+    if (uploader_ == nullptr) {
+        uploader_ = new MediaUploader(this);
+        connect(uploader_, &MediaUploader::uploaded, this, [this](const QUrl& url) {
+            if (uploadAction_ != nullptr) {
+                uploadAction_->setEnabled(true);
+            }
+            statusBar()->showMessage(tr("Uploaded: %1").arg(url.toString()), 8000);
+            deliverUploadedLink(url);
+        });
+        connect(uploader_, &MediaUploader::failed, this, [this](const QString& reason) {
+            if (uploadAction_ != nullptr) {
+                uploadAction_->setEnabled(true);
+            }
+            statusBar()->clearMessage();
+            appendTo(activeWindow() != nullptr ? activeWindow()->target() : kStatusKey,
+                     LineKind::Error, QString(), tr("Upload failed: %1").arg(reason));
+        });
+        connect(uploader_, &MediaUploader::progress, this, [this](qint64 sent, qint64 total) {
+            if (total > 0) {
+                statusBar()->showMessage(tr("Uploading... %1%").arg(sent * 100 / total));
+            }
+        });
+    }
+
+    QString problem;
+    if (!uploader_->upload(bytes, filename, type, &problem)) {
+        appendTo(activeWindow() != nullptr ? activeWindow()->target() : kStatusKey,
+                 LineKind::Error, QString(), problem);
+        return;
+    }
+    if (uploadAction_ != nullptr) {
+        uploadAction_->setEnabled(false);
+    }
+    statusBar()->showMessage(tr("Uploading %1...").arg(filename));
+}
+
+void MainWindow::deliverUploadedLink(const QUrl& url) {
+    ChatWindow* window = activeWindow();
+    const QString link = url.toString();
+
+    // Into the edit box by default, at the caret, so a caption can be typed
+    // around it before it goes anywhere. Sending at once is a setting for
+    // people who never want the extra keystroke.
+    if (window == nullptr || window->target().isEmpty() ||
+        !QSettings().value(QStringLiteral("media/sendAtOnce"), false).toBool()) {
+        if (window != nullptr) {
+            window->insertIntoInput(link);
+        } else {
+            QApplication::clipboard()->setText(link);
+            statusBar()->showMessage(tr("Link copied: %1").arg(link), 8000);
+        }
+        return;
+    }
+    handleInput(window->target(), link);
 }
 
 void MainWindow::openSettings() {
@@ -988,6 +1144,8 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
 
     connect(window, &ChatWindow::inputSubmitted, this, &MainWindow::handleInput);
     connect(window, &ChatWindow::activityChanged, this, &MainWindow::refreshTree);
+    connect(window, &ChatWindow::imagePasted, this,
+            [this](const QImage& image) { uploadImage(QPixmap::fromImage(image)); });
     connect(window, &ChatWindow::leaveRequested, this,
             [this, server](const QString& where) { leaveWindow(server, where); });
     connect(window, &ChatWindow::topicChangeRequested, this,

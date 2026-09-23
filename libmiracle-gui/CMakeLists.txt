@@ -16,9 +16,11 @@ qt_add_library(miracle-gui STATIC
     src/identd.cpp
     src/inputbox.cpp
     src/mainwindow.cpp
+    src/mediauploader.cpp
     src/nicklistview.cpp
     src/noteswindow.cpp
     src/panelopacity.cpp
+    src/screenshot.cpp
     src/serverlistdialog.cpp
     src/settingsdialog.cpp
     src/theme.cpp
@@ -31,8 +33,10 @@ qt_add_library(miracle-gui STATIC
     include/miracle/gui/dccmanager.h
     include/miracle/gui/inputbox.h
     include/miracle/gui/mainwindow.h
+    include/miracle/gui/mediauploader.h
     include/miracle/gui/nicklistview.h
     include/miracle/gui/noteswindow.h
+    include/miracle/gui/screenshot.h
     include/miracle/gui/serverlistdialog.h
     include/miracle/gui/settingsdialog.h
     include/miracle/gui/updatechecker.h)

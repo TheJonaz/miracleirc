@@ -18,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
@@ -102,10 +103,12 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     QWidget* themesPage = buildThemesPage(currentTheme, themeColors);
     QWidget* colorsPage = buildColorsPage(themeColors);
     QWidget* identPage = buildIdentPage();
+    QWidget* mediaPage = buildMediaPage();
     stack_->addWidget(generalPage);
     stack_->addWidget(themesPage);
     stack_->addWidget(colorsPage);
     stack_->addWidget(identPage);
+    stack_->addWidget(mediaPage);
 
     // The category tree on the left, grouped the way mIRC groups these: the
     // ident daemon lives under Connect, the colours under Display.
@@ -127,6 +130,9 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     themesItem->setData(0, Qt::UserRole, stack_->indexOf(themesPage));
     auto* colorsItem = new QTreeWidgetItem(displayNode, {tr("Colours")});
     colorsItem->setData(0, Qt::UserRole, stack_->indexOf(colorsPage));
+
+    auto* mediaItem = new QTreeWidgetItem(tree, {tr("Sharing")});
+    mediaItem->setData(0, Qt::UserRole, stack_->indexOf(mediaPage));
 
     tree->expandAll();
     connect(tree, &QTreeWidget::currentItemChanged, this,
@@ -512,6 +518,69 @@ QWidget* SettingsDialog::buildGeneralPage() {
     layout->addWidget(notifyGroup);
     layout->addWidget(logGroup);
     layout->addWidget(startGroup);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* SettingsDialog::buildMediaPage() {
+    auto* page = new QWidget(this);
+    auto* group = new QGroupBox(tr("Media host"), page);
+
+    auto* blurb = new QLabel(
+        tr("Where the share button puts screenshots and files. It posts the file and "
+           "gets a link back, which goes into the edit box for you to send. Anything "
+           "that takes a multipart POST and answers with a URL will do; the default is "
+           "media.thern.io, whose token you can read with "
+           "<tt>ssh cdn 'cat /srv/media-app/token'</tt>."),
+        group);
+    blurb->setWordWrap(true);
+    blurb->setTextFormat(Qt::RichText);
+
+    QSettings settings;
+    auto* url = new QLineEdit(
+        settings.value(QStringLiteral("media/url"),
+                       QStringLiteral("https://media.thern.io/upload"))
+            .toString(),
+        group);
+    auto* token = new QLineEdit(settings.value(QStringLiteral("media/token")).toString(), group);
+    token->setEchoMode(QLineEdit::Password);
+    token->setPlaceholderText(tr("sent as Authorization: Bearer ..."));
+    auto* field = new QLineEdit(
+        settings.value(QStringLiteral("media/field"), QStringLiteral("file")).toString(), group);
+    field->setToolTip(tr("The multipart field the file is sent under. media.thern.io "
+                         "takes the first file whatever it is called."));
+
+    // Written as they are typed, like every other page here: there is nothing
+    // to apply on OK, and a half-typed token simply does not work yet.
+    connect(url, &QLineEdit::textChanged, this, [](const QString& text) {
+        QSettings().setValue(QStringLiteral("media/url"), text.trimmed());
+    });
+    connect(token, &QLineEdit::textChanged, this, [](const QString& text) {
+        QSettings().setValue(QStringLiteral("media/token"), text.trimmed());
+    });
+    connect(field, &QLineEdit::textChanged, this, [](const QString& text) {
+        QSettings().setValue(QStringLiteral("media/field"), text.trimmed());
+    });
+
+    auto* form = new QFormLayout;
+    form->addRow(tr("Upload to"), url);
+    form->addRow(tr("Token"), token);
+    form->addRow(tr("Field name"), field);
+
+    auto* atOnce = new QCheckBox(tr("Send the link straight away"), group);
+    atOnce->setChecked(settings.value(QStringLiteral("media/sendAtOnce"), false).toBool());
+    atOnce->setToolTip(tr("Off: the link lands in the edit box so you can type around it."));
+    connect(atOnce, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("media/sendAtOnce"), on);
+    });
+
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addLayout(form);
+    groupLayout->addWidget(atOnce);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
     layout->addStretch();
     return page;
 }

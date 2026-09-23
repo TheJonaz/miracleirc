@@ -160,6 +160,14 @@ private:
     /// pointer, and the network may have been closed in the meantime.
     [[nodiscard]] bool ownsServer(const ServerConnection* server) const;
 
+    /// Puts whichever window is in front back to full size. Called after a
+    /// maximised window is taken away, which otherwise leaves the rest at
+    /// their small normal geometry.
+    void keepMaximised();
+
+    /// Marks the window in front, and unmarks the others.
+    void markActiveWindow(QMdiSubWindow* active);
+
     /// Disconnects a network, closes its windows and drops it. The last
     /// network is emptied rather than dropped — the client needs one.
     void closeNetwork(ServerConnection* server);

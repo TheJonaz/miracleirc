@@ -7,6 +7,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QShortcut>
@@ -21,7 +22,7 @@ namespace miracle::gui {
 ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
     : QWidget(parent), kind_(kind), target_(std::move(target)) {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(1, 1, 1, 1);  // room for the frontmost line
     layout->setSpacing(2);
 
     if (kind_ == WindowKind::Channel) {
@@ -120,6 +121,7 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
 }
 
 void ChatWindow::setTheme(const Theme& theme) {
+    theme_ = theme;
     chatView_->setTheme(theme);
     if (nickList_ != nullptr) {
         nickList_->setTheme(theme);
@@ -192,6 +194,27 @@ void ChatWindow::setPanelOpacity(PanelOpacity opacity) {
 
 void ChatWindow::appendLine(ChatLine line) {
     chatView_->appendLine(std::move(line));
+}
+
+void ChatWindow::setFrontmost(bool frontmost) {
+    if (frontmost_ == frontmost) {
+        return;
+    }
+    frontmost_ = frontmost;
+    update();
+}
+
+void ChatWindow::paintEvent(QPaintEvent* event) {
+    QWidget::paintEvent(event);
+    if (!frontmost_) {
+        return;  // the windows behind wear nothing, which is what makes the line read
+    }
+    // A single pixel, inside the edge, in the colour the theme already uses
+    // to mean "this one". The layout keeps a one-pixel margin at all times,
+    // so the line appearing does not move the text under it.
+    QPainter painter(this);
+    painter.setPen(QPen(theme_.selection, 1));
+    painter.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
 void ChatWindow::promptTopic() {

@@ -50,6 +50,10 @@ public:
 
     void setTheme(const Theme& theme);
 
+    /// Whether this is the window in front. Draws a thin line in the theme's
+    /// selection colour around the edge, and nothing when it is not.
+    void setFrontmost(bool frontmost);
+
     /// Makes the window's panels — scrollback, edit box and member list —
     /// translucent at `percent` opacity (100 = solid). Re-applied after a theme
     /// change, which resets the backgrounds.
@@ -107,6 +111,9 @@ signals:
     /// A picture was pasted into this window's edit box.
     void imagePasted(const QImage& image);
 
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
 private:
     WindowKind kind_;
     QString target_;
@@ -115,6 +122,8 @@ private:
     QLabel* topicLabel_ = nullptr;
     QToolButton* topicEdit_ = nullptr;
     QString topic_;  ///< The full topic, unelided, to seed the editor with.
+    Theme theme_;    ///< Kept for the frame, which is painted rather than styled.
+    bool frontmost_ = false;
     ChatView* chatView_ = nullptr;
     NickListView* nickList_ = nullptr;
     InputBox* input_ = nullptr;

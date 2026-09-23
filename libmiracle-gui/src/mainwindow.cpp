@@ -284,6 +284,7 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // becomes the active one, so input, the toolbar and the status bar follow
     // whichever window is in front, however it got there.
     connect(mdi_, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* sub) {
+        markActiveWindow(sub);
         if (sub == nullptr) {
             return;
         }
@@ -1271,8 +1272,12 @@ void MainWindow::closeNetwork(ServerConnection* server) {
     // And the status window, then the network itself.
     const QString statusKey = windowKey(server, QString());
     if (QMdiSubWindow* sub = subWindows_.take(statusKey)) {
+        const bool wasMaximised = sub->isMaximized();
         mdi_->removeSubWindow(sub);
         sub->deleteLater();
+        if (wasMaximised) {
+            keepMaximised();
+        }
     }
     if (ChatWindow* window = windows_.take(statusKey)) {
         window->deleteLater();
@@ -1319,13 +1324,45 @@ void MainWindow::closeWindow(ServerConnection* server, const QString& target) {
     }
     const QString mapKey = windowKey(server, target);
     if (QMdiSubWindow* sub = subWindows_.take(mapKey)) {
+        const bool wasMaximised = sub->isMaximized();
         mdi_->removeSubWindow(sub);
         sub->deleteLater();
+        // Taking the maximised window away drops every other window back to
+        // its normal geometry, so what is left comes up as a scatter of
+        // small frames — a quartered window where there was one. Put the one
+        // that takes over back to full size. Only when the window that went
+        // was maximised: someone who chose Window → Tile meant it.
+        if (wasMaximised) {
+            keepMaximised();
+        }
     }
     if (ChatWindow* window = windows_.take(mapKey)) {
         window->deleteLater();
     }
     refreshTree();
+}
+
+void MainWindow::markActiveWindow(QMdiSubWindow* active) {
+    // Which window the typing goes to, said quietly: a one-pixel line in the
+    // theme's selection colour around the window in front. It matters most
+    // when the windows are tiled, where several are visible at once and the
+    // frame the style draws is easy to miss.
+    const QWidget* front = active != nullptr ? active->widget() : nullptr;
+    for (ChatWindow* window : windows_) {
+        window->setFrontmost(window == front);
+    }
+}
+
+void MainWindow::keepMaximised() {
+    QMdiSubWindow* next = mdi_->activeSubWindow();
+    if (next == nullptr) {
+        const QList<QMdiSubWindow*> rest = mdi_->subWindowList();
+        if (rest.isEmpty()) {
+            return;
+        }
+        next = rest.last();
+    }
+    next->showMaximized();
 }
 void MainWindow::closeWindow(const QString& target) { closeWindow(active_, target); }
 

@@ -2,8 +2,11 @@
 
 #include "miracle/gui/settingsdialog.h"
 
+#include "miracle/gui/autorule.h"
+
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -40,6 +43,17 @@
 namespace miracle::gui {
 
 namespace {
+
+/// A bare word is a nick; anything with the punctuation in it is already a
+/// mask. The same rule the /ignore command uses, so the two lists behave
+/// alike when you type a nick into either.
+QString normalizedMask(const QString& raw) {
+    QString mask = raw.trimmed();
+    if (!mask.contains(QLatin1Char('!')) && !mask.contains(QLatin1Char('@'))) {
+        mask += QStringLiteral("!*@*");
+    }
+    return mask;
+}
 
 /// The desktop entry a session reads to start something at login. The path is
 /// fixed by the XDG autostart spec; the file is ours to write and remove.
@@ -104,11 +118,13 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     QWidget* colorsPage = buildColorsPage(themeColors);
     QWidget* identPage = buildIdentPage();
     QWidget* mediaPage = buildMediaPage();
+    QWidget* autoPage = buildAutoPage();
     stack_->addWidget(generalPage);
     stack_->addWidget(themesPage);
     stack_->addWidget(colorsPage);
     stack_->addWidget(identPage);
     stack_->addWidget(mediaPage);
+    stack_->addWidget(autoPage);
 
     // The category tree on the left, grouped the way mIRC groups these: the
     // ident daemon lives under Connect, the colours under Display.
@@ -133,6 +149,9 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
 
     auto* mediaItem = new QTreeWidgetItem(tree, {tr("Sharing")});
     mediaItem->setData(0, Qt::UserRole, stack_->indexOf(mediaPage));
+
+    auto* autoItem = new QTreeWidgetItem(tree, {tr("Auto op/voice")});
+    autoItem->setData(0, Qt::UserRole, stack_->indexOf(autoPage));
 
     tree->expandAll();
     connect(tree, &QTreeWidget::currentItemChanged, this,
@@ -520,6 +539,102 @@ QWidget* SettingsDialog::buildGeneralPage() {
     layout->addWidget(startGroup);
     layout->addStretch();
     return page;
+}
+
+QWidget* SettingsDialog::buildAutoPage() {
+    auto* page = new QWidget(this);
+    auto* group = new QGroupBox(tr("Give op or voice on join"), page);
+
+    auto* blurb = new QLabel(
+        tr("When someone joins a channel you hold op in, and their "
+           "<tt>nick!user@host</tt> matches a rule here, they are given the mode. "
+           "Match on the host rather than the nick where you can — anyone can take a "
+           "nick, and few can take a host. <tt>*</tt> and <tt>?</tt> work in both the "
+           "mask and the channel; a channel of <tt>*</tt> means everywhere."),
+        group);
+    blurb->setWordWrap(true);
+    blurb->setTextFormat(Qt::RichText);
+
+    autoTree_ = new QTreeWidget(group);
+    autoTree_->setColumnCount(3);
+    autoTree_->setHeaderLabels({tr("Mode"), tr("Mask"), tr("Channel")});
+    autoTree_->setRootIsDecorated(false);
+    autoTree_->setSelectionMode(QAbstractItemView::SingleSelection);
+    autoTree_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    showAutoRules();
+
+    auto* mode = new QComboBox(group);
+    mode->addItem(tr("Op"), QChar(QLatin1Char('o')));
+    mode->addItem(tr("Voice"), QChar(QLatin1Char('v')));
+    auto* mask = new QLineEdit(group);
+    mask->setPlaceholderText(tr("*!*@some.host, or a nick"));
+    auto* channel = new QLineEdit(group);
+    channel->setPlaceholderText(QStringLiteral("*"));
+
+    auto* add = new QPushButton(tr("&Add"), group);
+    auto* remove = new QPushButton(tr("&Remove"), group);
+
+    connect(add, &QPushButton::clicked, this, [this, mode, mask, channel]() {
+        if (mask->text().trimmed().isEmpty()) {
+            return;
+        }
+        AutoRule rule;
+        rule.mode = mode->currentData().toChar().toLatin1();
+        rule.mask = normalizedMask(mask->text());
+        const QString where = channel->text().trimmed();
+        rule.channel = where.isEmpty() ? QStringLiteral("*") : where;
+
+        QList<AutoRule> rules = AutoRule::load();
+        if (!rules.contains(rule)) {
+            rules.append(rule);
+            AutoRule::save(rules);
+            emit autoRulesChanged();
+        }
+        mask->clear();
+        channel->clear();
+        showAutoRules();
+    });
+    connect(remove, &QPushButton::clicked, this, [this]() {
+        QTreeWidgetItem* item = autoTree_->currentItem();
+        if (item == nullptr) {
+            return;
+        }
+        QList<AutoRule> rules = AutoRule::load();
+        rules.removeAll(AutoRule::decode(item->data(0, Qt::UserRole).toString()));
+        AutoRule::save(rules);
+        emit autoRulesChanged();
+        showAutoRules();
+    });
+
+    auto* form = new QFormLayout;
+    form->addRow(tr("Give"), mode);
+    form->addRow(tr("To"), mask);
+    form->addRow(tr("On channel"), channel);
+
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addWidget(autoTree_, 1);
+    groupLayout->addLayout(form);
+    groupLayout->addLayout(buttons);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
+    return page;
+}
+
+void SettingsDialog::showAutoRules() {
+    autoTree_->clear();
+    for (const AutoRule& rule : AutoRule::load()) {
+        auto* item = new QTreeWidgetItem(
+            autoTree_, {rule.mode == 'o' ? tr("Op") : tr("Voice"), rule.mask, rule.channel});
+        item->setData(0, Qt::UserRole, rule.encoded());
+    }
+    autoTree_->resizeColumnToContents(0);
 }
 
 QWidget* SettingsDialog::buildMediaPage() {

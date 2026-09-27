@@ -49,6 +49,7 @@
 #include <QTimer>
 
 #include "miracle/gui/aboutdialog.h"
+#include "miracle/gui/autorule.h"
 #include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
 #include "miracle/gui/dccmanager.h"
@@ -389,6 +390,9 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
 
     // The ignore list, matched against every incoming message.
     ignoreMasks_ = settings.value(QStringLiteral("ignore/masks")).toStringList();
+
+    // Standing instructions to op or voice whoever matches, on join.
+    autoRules_ = AutoRule::load();
 
     // Scripting: aliases and on-TEXT handlers defined in earlier runs.
     settings.beginGroup(QStringLiteral("aliases"));
@@ -950,6 +954,8 @@ void MainWindow::openSettings() {
         resetThemeColors();
         dialog.showThemeColors(theme_);
     });
+    connect(&dialog, &SettingsDialog::autoRulesChanged, this,
+            [this]() { autoRules_ = AutoRule::load(); });
     connect(&dialog, &SettingsDialog::fontChanged, this, [this]() {
         // The font is folded in by themeWithOverrides, so re-applying the
         // current theme is what puts it on screen.
@@ -1760,6 +1766,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     // noise on the join line and stays out of it.
                     appendTo(server, qs(e.channel), LineKind::Join, QString(),
                          tr("%1 has joined %2").arg(qs(e.who.nick), qs(e.channel)));
+                    applyAutoModes(server, qs(e.channel), e.who);
                 }
                 refreshUsers(server, qs(e.channel));
 
@@ -1956,6 +1963,10 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"list", "/list [pattern]", "ask the server for its channel list",
          &MainWindow::cmdList},
         {"invite", "/invite <nick> [#channel]", "invite someone in", &MainWindow::cmdInvite},
+        {"autoop aop", "/autoop [-r] [mask] [#channel]", "op whoever matches, on join",
+         &MainWindow::cmdAutoOp},
+        {"autovoice avoice", "/autovoice [-r] [mask] [#channel]",
+         "voice whoever matches, on join", &MainWindow::cmdAutoVoice},
         {"ban b", "/ban [#channel] <nick|mask>", "ban a nick or mask from a channel",
          &MainWindow::cmdBan},
         {"unban", "/unban [#channel] <nick|mask>", "lift a ban",
@@ -2307,6 +2318,90 @@ QString banMask(const QString& who) {
 
 }  // namespace
 
+void MainWindow::cmdAutoOp(const QString& target, const QString& rest) {
+    editAutoRules(target, rest, 'o');
+}
+
+void MainWindow::cmdAutoVoice(const QString& target, const QString& rest) {
+    editAutoRules(target, rest, 'v');
+}
+
+void MainWindow::editAutoRules(const QString& target, const QString& rest, char mode) {
+    const QString what = mode == 'o' ? tr("Auto-op") : tr("Auto-voice");
+    QString remainder = rest.trimmed();
+
+    // Bare: show what is standing, for this mode only — the two lists are
+    // asked about separately and reading both at once helps nobody.
+    if (remainder.isEmpty()) {
+        bool any = false;
+        for (const AutoRule& rule : autoRules_) {
+            if (rule.mode != mode) {
+                continue;
+            }
+            if (!any) {
+                appendTo(target, LineKind::Server, QString(), tr("%1:").arg(what));
+                any = true;
+            }
+            appendTo(target, LineKind::Server, QString(),
+                     rule.channel == QStringLiteral("*")
+                         ? QStringLiteral("  %1").arg(rule.mask)
+                         : QStringLiteral("  %1  on %2").arg(rule.mask, rule.channel));
+        }
+        if (!any) {
+            appendTo(target, LineKind::Server, QString(), tr("%1 list is empty.").arg(what));
+        }
+        return;
+    }
+
+    bool removing = false;
+    if (remainder.startsWith(QStringLiteral("-r")) ) {
+        removing = true;
+        remainder = remainder.mid(2).trimmed();
+    }
+
+    auto [maskWord, channelWord] = firstWord(remainder);
+    if (maskWord.isEmpty()) {
+        usageError(target, mode == 'o' ? QStringLiteral("autoop") : QStringLiteral("autovoice"));
+        return;
+    }
+
+    AutoRule rule;
+    rule.mode = mode;
+    rule.mask = normalizeMask(maskWord);
+    // No channel given means this window's, when it is a channel, and
+    // everywhere when it is not — typing /autoop in a channel almost always
+    // means that channel.
+    const QString scope = channelWord.trimmed();
+    if (!scope.isEmpty()) {
+        rule.channel = scope;
+    } else if (!target.isEmpty() &&
+               active_->session().network().isChannel(target.toStdString())) {
+        rule.channel = target;
+    }
+
+    if (removing) {
+        const qsizetype had = autoRules_.size();
+        autoRules_.removeAll(rule);
+        if (autoRules_.size() == had) {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("No %1 rule for %2 on %3.")
+                         .arg(what.toLower(), rule.mask, rule.channel));
+            return;
+        }
+        AutoRule::save(autoRules_);
+        appendTo(target, LineKind::Server, QString(),
+                 tr("%1 off for %2 on %3.").arg(what, rule.mask, rule.channel));
+        return;
+    }
+
+    if (!autoRules_.contains(rule)) {
+        autoRules_.append(rule);
+        AutoRule::save(autoRules_);
+    }
+    appendTo(target, LineKind::Server, QString(),
+             tr("%1 for %2 on %3.").arg(what, rule.mask, rule.channel));
+}
+
 void MainWindow::cmdBan(const QString& target, const QString& rest) {
     setBan(target, rest, true);
 }
@@ -2506,6 +2601,70 @@ void MainWindow::cmdClear(const QString& target, const QString& rest) {
 void MainWindow::cmdClose(const QString& target, const QString& rest) {
     Q_UNUSED(rest);
     closeWindow(target);
+}
+
+char MainWindow::heldMode(ServerConnection* server, const QString& channel,
+                         const QString& nick) const {
+    const QString prefix = prefixIn(server, channel, nick);
+    if (prefix.isEmpty()) {
+        return '\0';
+    }
+    return server->session().network().isupport().prefixes().modeForPrefix(
+        prefix.at(0).toLatin1());
+}
+
+void MainWindow::applyAutoModes(ServerConnection* server, const QString& channel,
+                                const Prefix& who) {
+    if (autoRules_.isEmpty() || server == nullptr) {
+        return;
+    }
+    const QString me = qs(server->session().network().myNick());
+    if (me.isEmpty() || who.nick == me.toStdString()) {
+        return;  // never act on ourselves
+    }
+
+    // What we may hand out is bounded by what we hold: an op can give either,
+    // a halfop only voice on the networks that have one, and anyone else
+    // nothing at all. Trying anyway would only earn a "You're not channel
+    // operator" for every join.
+    const char mine = heldMode(server, channel, me);
+    const bool canOp = mine == 'q' || mine == 'a' || mine == 'o';
+    const bool canVoice = canOp || mine == 'h';
+    if (!canVoice) {
+        return;
+    }
+
+    const QString target = qs(who.nick);
+    const QString hostmask = qs(who.str());  // nick!user@host
+    char wanted = '\0';
+    for (const AutoRule& rule : autoRules_) {
+        if (!globMatch(rule.channel, channel) || !globMatch(rule.mask, hostmask)) {
+            continue;
+        }
+        // Op outranks voice when both match, rather than the last rule read
+        // winning by accident.
+        if (rule.mode == 'o' && canOp) {
+            wanted = 'o';
+            break;
+        }
+        if (rule.mode == 'v' && wanted == '\0') {
+            wanted = 'v';
+        }
+    }
+    if (wanted == '\0') {
+        return;
+    }
+
+    // Nothing to do if they already hold it, or better — a channel owner
+    // does not want to be handed a voice.
+    const char already = heldMode(server, channel, target);
+    if (already == 'q' || already == 'a' || already == 'o' ||
+        (wanted == 'v' && (already == 'h' || already == 'v'))) {
+        return;
+    }
+
+    server->session().sendCommand(
+        "MODE", {channel.toStdString(), std::string("+") + wanted, target.toStdString()});
 }
 
 bool MainWindow::isIgnored(const Prefix& from) const {

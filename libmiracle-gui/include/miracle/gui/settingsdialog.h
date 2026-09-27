@@ -14,6 +14,7 @@ class QLabel;
 class QProcess;
 class QPushButton;
 class QStackedWidget;
+class QTreeWidget;
 
 namespace miracle::gui {
 
@@ -56,13 +57,19 @@ signals:
     /// its theme to pick them up.
     void fontChanged();
 
+    /// The auto op/voice list was edited here; the window re-reads it.
+    void autoRulesChanged();
+
 private:
     /// The three panel opacities as the sliders have them; each slider writes
     /// its own field and the whole set goes out with every change.
     PanelOpacity opacity_;
+    QTreeWidget* autoTree_ = nullptr;
 
     [[nodiscard]] QWidget* buildIdentPage();
     [[nodiscard]] QWidget* buildMediaPage();
+    [[nodiscard]] QWidget* buildAutoPage();
+    void showAutoRules();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme,
                                            const Theme& themeColors);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);

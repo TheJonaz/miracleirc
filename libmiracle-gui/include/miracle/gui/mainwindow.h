@@ -12,6 +12,7 @@
 #include <memory>
 #include <vector>
 
+#include "miracle/gui/autorule.h"
 #include "miracle/gui/panelopacity.h"
 #include "miracle/gui/updatechecker.h"
 
@@ -227,6 +228,9 @@ private:
     void cmdNames(const QString& target, const QString& rest);
     void cmdList(const QString& target, const QString& rest);
     void cmdInvite(const QString& target, const QString& rest);
+    void cmdAutoOp(const QString& target, const QString& rest);
+    void cmdAutoVoice(const QString& target, const QString& rest);
+    void editAutoRules(const QString& target, const QString& rest, char mode);
     void cmdBan(const QString& target, const QString& rest);
     void cmdUnban(const QString& target, const QString& rest);
     void setBan(const QString& target, const QString& rest, bool on);
@@ -268,6 +272,14 @@ private:
     /// True when a message from `from` should be suppressed, i.e. its
     /// nick!user@host matches a mask on the ignore list.
     [[nodiscard]] bool isIgnored(const Prefix& from) const;
+
+    /// The channel mode letter `nick` holds here — 'o', 'v', 'h'… — or nul.
+    [[nodiscard]] char heldMode(ServerConnection* server, const QString& channel,
+                                const QString& nick) const;
+
+    /// Hands out op or voice to someone who just joined, when a rule says so
+    /// and we hold enough to do it.
+    void applyAutoModes(ServerConnection* server, const QString& channel, const Prefix& who);
     void cmdServer(const QString& target, const QString& rest);
     void cmdHelp(const QString& target, const QString& rest);
     void cmdRaw(const QString& target, const QString& rest);
@@ -478,6 +490,7 @@ private:
     /// each /ignore or /unignore. Kept as read: a message from a match never
     /// reaches a window.
     QStringList ignoreMasks_;
+    QList<AutoRule> autoRules_;  ///< Auto-op and auto-voice, by hostmask.
 
     /// The scripting foundation: user-defined aliases (name → body) and simple
     /// "on TEXT" handlers (match → body). Bodies are run through runScript,

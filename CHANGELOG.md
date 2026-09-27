@@ -15,6 +15,14 @@ Working towards 0.5.1.
 
 ### Added
 
+- **Auto-op and auto-voice by hostmask.** A list of standing instructions:
+  when someone whose `nick!user@host` matches joins a channel you hold op in,
+  they are given the mode. `/autoop <mask> [#channel]` and `/autovoice`
+  likewise, `-r` to take one off, bare to list; or Settings → Auto op/voice,
+  which is the same list with a table and two buttons. Typing one in a
+  channel scopes it to that channel; `*` in the channel means everywhere.
+  Nothing is sent where the client holds no op — a halfop may voice but not
+  op, and anyone who already holds the mode, or better, is left alone.
 - **The window in front says so**, with a one-pixel line in the theme's
   selection colour around its edge. It reads best where it is needed most —
   tiled or cascaded windows, where several are visible at once and the frame

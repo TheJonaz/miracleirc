@@ -9,9 +9,9 @@ build derives everything else from it, including the Debian version, where
 the pre-release suffix is spelled `~dev` so that `0.1.0~dev` upgrades cleanly
 to `0.1.0`.
 
-## [Unreleased] — 0.6.0-dev
+## [Unreleased] — 0.7.0-dev
 
-Working towards 0.6.0.
+Working towards 0.7.0.
 
 ### Added
 

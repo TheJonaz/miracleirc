@@ -137,14 +137,14 @@ ServerListDialog::ServerListDialog(QWidget* parent) : QDialog(parent) {
             return;
         }
         connect_ = true;
-        save();
+        ServerEntry::saveAll(entries_);
         accept();
     });
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, [this]() {
         commitForm();
-        save();  // closing keeps edits, just does not connect
+        ServerEntry::saveAll(entries_);  // closing keeps edits, just does not connect
         reject();
     });
 
@@ -158,7 +158,7 @@ ServerListDialog::ServerListDialog(QWidget* parent) : QDialog(parent) {
         showEntry(row);
     });
 
-    load();
+    entries_ = ServerEntry::loadAll();
     rebuildList();
     if (!entries_.isEmpty()) {
         list_->setCurrentRow(0);
@@ -174,9 +174,9 @@ ServerEntry ServerListDialog::selectedEntry() const {
     return {};
 }
 
-void ServerListDialog::load() {
+QList<ServerEntry> ServerEntry::loadAll() {
     QSettings settings;
-    entries_.clear();
+    QList<ServerEntry> entries;
     const int count = settings.beginReadArray(QStringLiteral("servers"));
     for (int i = 0; i < count; ++i) {
         settings.setArrayIndex(i);
@@ -186,29 +186,36 @@ void ServerListDialog::load() {
         e.port = static_cast<std::uint16_t>(settings.value(QStringLiteral("port"), 6697).toUInt());
         e.tls = settings.value(QStringLiteral("tls"), true).toBool();
         e.nick = settings.value(QStringLiteral("nick")).toString();
+        e.alternative = settings.value(QStringLiteral("alternative")).toString();
+        e.realName = settings.value(QStringLiteral("realName")).toString();
+        e.user = settings.value(QStringLiteral("user")).toString();
         e.login = settings.value(QStringLiteral("login")).toString();
         e.password = settings.value(QStringLiteral("password")).toString();
         e.sasl = settings.value(QStringLiteral("sasl"), false).toBool();
         e.channels = settings.value(QStringLiteral("channels")).toStringList();
         e.connectCommands = settings.value(QStringLiteral("connectCommands")).toStringList();
         e.perform = settings.value(QStringLiteral("perform")).toStringList();
-        entries_.append(e);
+        entries.append(e);
     }
     settings.endArray();
+    return entries;
 }
 
-void ServerListDialog::save() const {
+void ServerEntry::saveAll(const QList<ServerEntry>& entries) {
     QSettings settings;
     settings.remove(QStringLiteral("servers"));
     settings.beginWriteArray(QStringLiteral("servers"));
-    for (int i = 0; i < entries_.size(); ++i) {
+    for (int i = 0; i < entries.size(); ++i) {
         settings.setArrayIndex(i);
-        const ServerEntry& e = entries_.at(i);
+        const ServerEntry& e = entries.at(i);
         settings.setValue(QStringLiteral("name"), e.name);
         settings.setValue(QStringLiteral("host"), e.host);
         settings.setValue(QStringLiteral("port"), e.port);
         settings.setValue(QStringLiteral("tls"), e.tls);
         settings.setValue(QStringLiteral("nick"), e.nick);
+        settings.setValue(QStringLiteral("alternative"), e.alternative);
+        settings.setValue(QStringLiteral("realName"), e.realName);
+        settings.setValue(QStringLiteral("user"), e.user);
         settings.setValue(QStringLiteral("login"), e.login);
         settings.setValue(QStringLiteral("password"), e.password);
         settings.setValue(QStringLiteral("sasl"), e.sasl);

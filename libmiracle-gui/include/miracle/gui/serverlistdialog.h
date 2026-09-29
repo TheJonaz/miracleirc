@@ -26,12 +26,21 @@ struct ServerEntry {
     std::uint16_t port = 6697;
     bool tls = true;
     QString nick;      ///< Optional; empty uses the client's default.
+    QString alternative;  ///< Optional second nick, for when the first is taken.
+    QString realName;     ///< Optional; empty keeps the client's.
+    QString user;         ///< The ident/user field; a bouncer often reads the network from it.
     QString login;     ///< SASL account or the user half of a server password.
     QString password;
     bool sasl = false;
     QStringList channels;         ///< Autojoin.
     QStringList connectCommands;  ///< Raw lines sent at connect, before registration.
     QStringList perform;          ///< Commands run once registered.
+
+    /// The saved networks, in the order they were saved. The server list and
+    /// the Connect dialog read and write the one list, so a network saved in
+    /// either is there in both.
+    [[nodiscard]] static QList<ServerEntry> loadAll();
+    static void saveAll(const QList<ServerEntry>& entries);
 };
 
 /// mIRC's server list, curated by hand: a list of saved networks on the left
@@ -49,8 +58,6 @@ public:
     [[nodiscard]] ServerEntry selectedEntry() const;
 
 private:
-    void load();
-    void save() const;
     void rebuildList();
     void showEntry(int index);   ///< Populate the form from entries_[index].
     void commitForm();           ///< Write the form back into the current entry.

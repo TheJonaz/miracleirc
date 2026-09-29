@@ -15,6 +15,7 @@
 #include <QTextCharFormat>
 
 #include <algorithm>
+#include <utility>
 
 namespace miracle::gui {
 namespace {
@@ -84,6 +85,27 @@ void ChatView::appendLine(ChatLine line) {
         totalHeight_ += measure(entries_.back());
     }
 
+    updateScrollRange();
+    if (stickToBottom) {
+        scrollToBottom();
+    }
+    viewport()->update();
+}
+
+void ChatView::padLastLine() {
+    if (entries_.empty() || entries_.back().line.padBelow) {
+        return;
+    }
+    const bool stickToBottom = isAtBottom();
+    Entry& last = entries_.back();
+    last.line.padBelow = true;
+    if (!heightsDirty_) {
+        totalHeight_ -= std::max(0, last.height);
+        last.height = -1;
+        totalHeight_ += measure(last);
+    } else {
+        last.height = -1;
+    }
     updateScrollRange();
     if (stickToBottom) {
         scrollToBottom();
@@ -302,8 +324,15 @@ int ChatView::measure(Entry& entry) const {
         if (entry.height <= 0) {
             entry.height = QFontMetrics(theme_.font).height();
         }
+        if (entry.line.padBelow) {
+            entry.height += padding();
+        }
     }
     return entry.height;
+}
+
+int ChatView::padding() const {
+    return QFontMetrics(theme_.font).height() / 2;
 }
 
 void ChatView::invalidateHeights() {
@@ -419,6 +448,18 @@ void ChatView::paintEvent(QPaintEvent* event) {
 
         const QPointF origin(kMarginLeft, y - scroll);
 
+        // A line that names you gets a band in the mention colour, faint
+        // enough to read through, and a solid bar at the edge: the band is
+        // what catches the eye scrolling back, the bar what survives a theme
+        // whose tint comes out close to its background.
+        if (entry.line.highlight) {
+            const int bandHeight = height - (entry.line.padBelow ? padding() : 0);
+            QColor band = theme_.activityHighlight;
+            band.setAlpha(48);
+            painter.fillRect(QRect(0, y - scroll, viewport()->width(), bandHeight), band);
+            painter.fillRect(QRect(0, y - scroll, 3, bandHeight), theme_.activityHighlight);
+        }
+
         // The neon bloom: the line is drawn a few times, nudged a pixel each
         // way at low opacity, before the crisp pass on top. Each glyph keeps
         // its own colour, so the halo is coloured — cyan under a cyan nick,
@@ -525,6 +566,10 @@ void ChatView::mousePressEvent(QMouseEvent* event) {
         return;
     }
 
+    // A press on a nick may be a click on it or the start of a drag that
+    // happens to begin there; the release decides which.
+    pressedNick_ = nickAt(event->pos());
+
     selectionAnchor_ = cursor;
     selectionCursor_ = cursor;
     selecting_ = true;
@@ -543,7 +588,9 @@ void ChatView::mouseMoveEvent(QMouseEvent* event) {
     const Link* link = nullptr;
     static_cast<void>(cursorAt(event->pos(), &link));
     const QString target = link != nullptr ? QString::fromStdString(link->target) : QString();
-    viewport()->setCursor(link != nullptr ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    // A nick is clickable, so it wears the hand a link does.
+    const bool clickable = link != nullptr || !nickAt(event->pos()).isEmpty();
+    viewport()->setCursor(clickable ? Qt::PointingHandCursor : Qt::IBeamCursor);
     if (target != hoveredLink_) {
         hoveredLink_ = target;
         emit linkHovered(target);
@@ -553,10 +600,15 @@ void ChatView::mouseMoveEvent(QMouseEvent* event) {
 void ChatView::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         selecting_ = false;
+        const QString pressed = std::exchange(pressedNick_, QString());
         // A click that drew no selection wants the caret back in the edit
         // box; a click that ends a drag-selection keeps focus here so the
-        // selection can be copied with the keyboard.
+        // selection can be copied with the keyboard. A click on a nick is
+        // the nick's menu, as a right-click is.
         if (!hasSelection()) {
+            if (!pressed.isEmpty() && nickAt(event->pos()) == pressed) {
+                emit nickMenuRequested(pressed, event->globalPosition().toPoint());
+            }
             emit clicked();
         }
     }

@@ -29,6 +29,15 @@ struct ChatLine {
     /// lines the client builds out of server replies, where a user@host is a
     /// hostmask and not an address anyone can write to.
     bool detectLinks = true;
+
+    /// Your nick, or one of the words you asked to be told about, is in it.
+    /// Painted on a tinted band with a bar down the left, so it stands out of
+    /// a busy scrollback rather than only colouring the server list.
+    bool highlight = false;
+
+    /// Half a line of air under this one. What sets a block — a whois reply —
+    /// apart from the conversation around it.
+    bool padBelow = false;
 };
 
 /// The scrollback view.
@@ -60,6 +69,10 @@ public:
 
     void appendLine(ChatLine line);
     void clear();
+
+    /// Puts half a line of space under the newest line. Does nothing on an
+    /// empty scrollback, where there is nothing to set apart.
+    void padLastLine();
 
     void setTheme(Theme theme);
     [[nodiscard]] const Theme& theme() const noexcept { return theme_; }
@@ -111,8 +124,9 @@ signals:
     /// the edit box, so clicking the scrollback never strands it here.
     void clicked();
 
-    /// The user asked for something from a nick in the scrollback: the same
-    /// actions the member list offers, on someone who may since have left.
+    /// The user asked for something from a nick in the scrollback — a click
+    /// on it, either button: the same actions the member list offers, on
+    /// someone who may since have left.
     void nickMenuRequested(const QString& nick, const QPoint& globalPos);
 
 protected:
@@ -162,6 +176,8 @@ private:
     [[nodiscard]] bool isAtBottom() const;
     [[nodiscard]] int viewportWidth() const;
     [[nodiscard]] int hangingIndent() const;
+    /// The space padBelow adds: half the font's line height.
+    [[nodiscard]] int padding() const;
 
     /// Maps a viewport point to the character under it, and reports which
     /// link is there if any.
@@ -181,6 +197,9 @@ private:
     Cursor selectionCursor_;
     bool selecting_ = false;
     QString hoveredLink_;
+    /// The nick a left button went down on. The menu opens on release, and
+    /// only if the button came up on the same nick without a drag between.
+    QString pressedNick_;
 
     QString lastFindQuery_;   ///< The active search term, for find-again.
     int findLine_ = -1;       ///< The line the next find-again continues from.

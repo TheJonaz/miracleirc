@@ -106,8 +106,10 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
     connect(chatView_, &ChatView::nickMenuRequested, this,
             [this](const QString& nick, const QPoint& where) {
                 QMenu menu(this);
+                // The member list knows their host, if they are still here.
+                const QString mask = nickList_ != nullptr ? nickList_->maskFor(nick) : nick;
                 populateNickMenu(
-                    menu, nick, [this](const QString& who) { emit queryRequested(who); },
+                    menu, nick, mask, [this](const QString& who) { emit queryRequested(who); },
                     [this](const QString& who) { emit whoisRequested(who); },
                     [this](const QString& name, const QString& rest) {
                         emit nickCommand(target_, name, rest);

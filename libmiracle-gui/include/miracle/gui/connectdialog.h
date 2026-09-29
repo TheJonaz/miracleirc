@@ -3,7 +3,10 @@
 #pragma once
 
 #include <QDialog>
+#include <QList>
 #include <QString>
+
+#include "miracle/gui/serverlistdialog.h"
 
 #include <cstdint>
 
@@ -11,6 +14,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPlainTextEdit;
+class QPushButton;
 class QSpinBox;
 
 namespace miracle::gui {
@@ -25,6 +29,13 @@ namespace miracle::gui {
 /// been set to something else. A host pasted with a port — "host:6667", or
 /// "host:+6697" where the + means TLS, as mIRC writes it — is split into the
 /// port box and switch, so either way of entering it works.
+///
+/// Above it all, a Network row: the saved networks, each a whole filled-in
+/// dialog, with Save and Delete beside it. Picking one fills the fields;
+/// Save keeps what is in them under a name. It is what makes two logins to
+/// the same bouncer — two ZNC users, or one user's two networks — two things
+/// to pick between rather than fields to retype. The list is the server
+/// list's, so its auto-join and perform come along when one is connected.
 ///
 /// There is deliberately no "accept bad certificates" box: a certificate that
 /// does not validate is a question about one specific certificate, asked when
@@ -86,6 +97,11 @@ public:
     [[nodiscard]] bool newNetwork() const;
     void setNewNetworkDefault(bool on);
 
+    /// The saved network the fields were last filled from, or an entry with
+    /// an empty name when none was picked. Its auto-join and perform are for
+    /// the caller to apply; the fields themselves are read as usual.
+    [[nodiscard]] ServerEntry chosenNetwork() const;
+
     /// True when the user pressed Connect (not merely OK): the caller should
     /// open the connection, not just save the identity.
     [[nodiscard]] bool shouldConnect() const { return connect_; }
@@ -97,6 +113,18 @@ private:
     /// Pulls a "host:port" / "host:+port" pasted into the server field apart
     /// into the host field, the port box, and the SSL switch.
     void splitPastedPort();
+
+    /// Fills the network picker from the saved list, selecting `name`.
+    void reloadNetworks(const QString& name);
+    /// Fills every field from a saved network.
+    void applyNetwork(const ServerEntry& entry);
+    /// Saves the fields as they stand under a name the user gives.
+    void saveNetwork();
+    void deleteNetwork();
+
+    QList<ServerEntry> networks_;
+    QComboBox* network_ = nullptr;
+    QPushButton* deleteNetwork_ = nullptr;
 
     QLineEdit* nick_ = nullptr;
     QLineEdit* alt_ = nullptr;

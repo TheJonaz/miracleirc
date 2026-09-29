@@ -161,10 +161,13 @@ private:
     /// pointer, and the network may have been closed in the meantime.
     [[nodiscard]] bool ownsServer(const ServerConnection* server) const;
 
-    /// Puts whichever window is in front back to full size. Called after a
-    /// maximised window is taken away, which otherwise leaves the rest at
-    /// their small normal geometry.
-    void keepMaximised();
+    /// Takes a sub-window out of the area, bringing forward the window used
+    /// before it rather than whichever QMdiArea would pick.
+    void removeSubWindow(QMdiSubWindow* sub);
+
+    /// Keeps the window in front maximised, unless the user has tiled or
+    /// cascaded. Called wherever the front window can change.
+    void settleWindows();
 
     /// Marks the window in front, and unmarks the others.
     void markActiveWindow(QMdiSubWindow* active);
@@ -272,6 +275,13 @@ private:
     /// True when a message from `from` should be suppressed, i.e. its
     /// nick!user@host matches a mask on the ignore list.
     [[nodiscard]] bool isIgnored(const Prefix& from) const;
+
+    /// Whether `text`, said on `server`, should catch the eye: our nick when
+    /// that is switched on, or any of the extra words, as whole words.
+    [[nodiscard]] bool isHighlight(ServerConnection* server, const QString& text) const;
+
+    /// Reads the highlight settings into highlightOwnNick_/highlightWords_.
+    void loadHighlights();
 
     /// The channel mode letter `nick` holds here — 'o', 'v', 'h'… — or nul.
     [[nodiscard]] char heldMode(ServerConnection* server, const QString& channel,
@@ -461,6 +471,11 @@ private:
     QHash<QString, QMdiSubWindow*> subWindows_;
     bool quitting_ = false;
 
+    /// Window → Tile or Cascade was chosen, and no window has been maximised
+    /// since. Until then the client leaves the layout alone; otherwise the
+    /// window in front is always maximised.
+    bool tiled_ = false;
+
     /// The timestamp appendTo stamps the next line with, set for the duration
     /// of one event to its IRCv3 server-time and cleared after. Invalid means
     /// "stamp as now" — the common case, and every case outside onEvent.
@@ -478,6 +493,13 @@ private:
     /// front of them. Empty when no WHOIS is outstanding.
     QString whoisTarget_;
     bool whoisOutstanding_ = false;
+    /// No line of the WHOIS in flight has been shown yet, so the next one
+    /// opens the block — with a little space before it.
+    bool whoisFresh_ = false;
+
+    /// Sets the whois block apart: half a line of space after the newest
+    /// line in the window it is answering in.
+    void padWhoisWindow();
 
     /// Certificates the user has trusted this run, keyed by host and digest.
     /// Kept for the lifetime of the process and no longer: reconnecting to
@@ -491,6 +513,11 @@ private:
     /// reaches a window.
     QStringList ignoreMasks_;
     QList<AutoRule> autoRules_;  ///< Auto-op and auto-voice, by hostmask.
+
+    /// What highlights a line. Kept here rather than read per line, and
+    /// reloaded when the Highlight page changes them.
+    bool highlightOwnNick_ = true;
+    QStringList highlightWords_;
 
     /// The scripting foundation: user-defined aliases (name → body) and simple
     /// "on TEXT" handlers (match → body). Bodies are run through runScript,

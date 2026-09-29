@@ -64,6 +64,7 @@ void NickListView::setUsers(const std::vector<User>& users, const PrefixMap& pre
 
     clear();
     nicks_.clear();
+    hosts_.clear();
     nicks_.reserve(static_cast<qsizetype>(users.size()));
 
     for (const User& user : users) {
@@ -111,6 +112,9 @@ void NickListView::setUsers(const std::vector<User>& users, const PrefixMap& pre
         }
         item->setForeground(colour);
         nicks_.append(nick);
+        if (!user.host.empty()) {
+            hosts_.insert(nick.toLower(), QString::fromStdString(user.host));
+        }
 
         if (nick == previous) {
             setCurrentItem(item);
@@ -122,12 +126,17 @@ QStringList NickListView::nicks() const {
     return nicks_;
 }
 
+QString NickListView::maskFor(const QString& nick) const {
+    const QString host = hosts_.value(nick.toLower());
+    return host.isEmpty() ? nick : QStringLiteral("*!*@") + host;
+}
+
 QString NickListView::nickAt(const QPoint& point) const {
     const QListWidgetItem* item = itemAt(point);
     return item != nullptr ? item->data(Qt::UserRole).toString() : QString();
 }
 
-void populateNickMenu(QMenu& menu, const QString& nick,
+void populateNickMenu(QMenu& menu, const QString& nick, const QString& mask,
                       const std::function<void(const QString&)>& query,
                       const std::function<void(const QString&)>& whois,
                       const std::function<void(const QString&, const QString&)>& command) {
@@ -152,6 +161,12 @@ void populateNickMenu(QMenu& menu, const QString& nick,
     action(ops, NickListView::tr("Take op"), QStringLiteral("deop"), nick);
     action(ops, NickListView::tr("Give &voice"), QStringLiteral("voice"), nick);
     action(ops, NickListView::tr("Take voice"), QStringLiteral("devoice"), nick);
+    // Standing instructions rather than a mode now: the next time they join,
+    // wherever the rule reaches. Made in the channel, so the rule is for
+    // this channel, the way /autoop typed here would be.
+    ops->addSeparator();
+    action(ops, NickListView::tr("Auto-op %1").arg(mask), QStringLiteral("autoop"), mask);
+    action(ops, NickListView::tr("Auto-voice %1").arg(mask), QStringLiteral("autovoice"), mask);
 
     QMenu* ctcp = menu.addMenu(NickListView::tr("CTCP"));
     for (const char* request : {"VERSION", "TIME", "PING"}) {
@@ -175,7 +190,7 @@ void NickListView::contextMenuEvent(QContextMenuEvent* event) {
 
     QMenu menu(this);
     populateNickMenu(
-        menu, nick, [this](const QString& who) { emit queryRequested(who); },
+        menu, nick, maskFor(nick), [this](const QString& who) { emit queryRequested(who); },
         [this](const QString& who) { emit whoisRequested(who); },
         [this](const QString& name, const QString& rest) { emit commandRequested(name, rest); });
     menu.exec(event->globalPos());

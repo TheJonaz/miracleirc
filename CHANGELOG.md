@@ -15,6 +15,31 @@ Working towards 0.6.0.
 
 ### Added
 
+- **Saved networks in the Connect dialog.** A Network row at the top picks
+  one — every field fills in, login and password included — and Save keeps
+  what the fields hold under a name, so two ZNC users, or one user's two
+  networks, are two entries to pick rather than fields to retype. It is the
+  server list's list, so a network's auto-join and perform come along.
+- **Highlight settings**, under Settings → IRC → Highlight: your own nick
+  can be switched off, and any other words added. Matched as whole words, so
+  `jon` is not mentioned by `jonas`. An action that names you counts now too.
+- **Highlighted lines stand out in the scrollback**, on a band of the
+  mention colour with a bar down the left edge, not only in the server list.
+- **An ignore list in Settings**, under IRC → Ignore, laid out like the
+  auto op/voice list: masks, Add and Remove. It is the list `/ignore` edits
+  and a nick's Ignore adds to.
+- **Auto-op and auto-voice on a nick's menu**, under Op/Voice, made for
+  `*!*@host` when the host is known and for this channel.
+- **Joins show user@host** — `fred (fred@example.net) has joined #chan` —
+  with a switch under Settings → General to turn it off.
+- **A nick in the scrollback is a left-click away** from its menu, as well as
+  a right-click, and wears the hand cursor to say so.
+- **A little air around a whois**, half a line before and after, so the
+  answer reads as a block rather than running into the conversation.
+- **The window in front is framed in the server list** as well, with the
+  same thin line in the selection colour.
+- **A right-click menu in the server list**: Leave for a channel, Close for a
+  query, Disconnect and close for a network.
 - **Auto-op and auto-voice by hostmask.** A list of standing instructions:
   when someone whose `nick!user@host` matches joins a channel you hold op in,
   they are given the mode. `/autoop <mask> [#channel]` and `/autovoice`
@@ -140,6 +165,10 @@ Working towards 0.6.0.
 
 ### Changed
 
+- **No close mark on channels in the server list.** One stray click beside a
+  name should not be what leaves a channel; it is on the right-click menu
+  now, and on the channel's own topic bar. Networks keep theirs.
+- **Settings groups Highlight, Auto op/voice and Ignore under IRC.**
 - **Connect opens a dialog shaped like mIRC's**: nickname, an alternative,
   real name, and the address for ident, over a server field, with Connect and
   OK / Cancel / Help beneath. The server field carries port and TLS the way
@@ -203,12 +232,20 @@ Working towards 0.6.0.
 
 ### Fixed
 
+- **Leaving a channel sometimes did nothing.** The window waited for the
+  server to confirm the part, and a bouncer answers a part for a channel it
+  is not in itself — one it could not join, or on a network it is not
+  connected to — by forgetting it without a word. The window now closes when
+  you leave, and the channel is forgotten so it is not rejoined next time.
 - **Closing a window no longer scatters the rest.** Taking the maximised
   window out of the MDI area drops every other window back to the small
   geometry it was born with, so closing a channel left what remained as a
   handful of little frames — a quartered window where there had been one.
-  Whichever window takes over is put back to full size, and only when the
-  one that went was maximised, so a deliberate Window → Tile still stands.
+  The client now chooses the window that takes over itself — the one used
+  last, rather than whichever QMdiArea picks, which could be another
+  network's status window — and keeps it at full size, checking again once
+  QMdiArea has finished its own reshuffle. A deliberate Window → Tile or
+  Cascade still stands, until a window is maximised again.
 - **A restored session no longer joins every network's channels on one of
   them.** Only the host, port and password were written down for each open
   network, and a bouncer picks the network from the login it is given — so

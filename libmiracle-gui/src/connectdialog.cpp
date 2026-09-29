@@ -8,12 +8,16 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QMessageBox>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace miracle::gui {
 
@@ -62,6 +66,28 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     // second Connect naturally lands in its own window.
     newNetwork_ = new QCheckBox(tr("Open in a new network"), this);
 
+    // The saved networks, over everything they fill in.
+    network_ = new QComboBox(this);
+    network_->setToolTip(tr("A saved network fills in every field below"));
+    auto* saveNetwork = new QPushButton(tr("&Save..."), this);
+    saveNetwork->setToolTip(tr("Save these fields as a network to pick next time"));
+    deleteNetwork_ = new QPushButton(tr("Delete"), this);
+    connect(saveNetwork, &QPushButton::clicked, this, &ConnectDialog::saveNetwork);
+    connect(deleteNetwork_, &QPushButton::clicked, this, &ConnectDialog::deleteNetwork);
+    connect(network_, &QComboBox::activated, this, [this](int index) {
+        const int at = network_->itemData(index).toInt();
+        if (at >= 0 && at < networks_.size()) {
+            applyNetwork(networks_.at(at));
+        }
+        deleteNetwork_->setEnabled(at >= 0);
+    });
+    auto* networkRow = new QHBoxLayout;
+    networkRow->setContentsMargins(0, 0, 0, 0);
+    networkRow->addWidget(network_, 1);
+    networkRow->addWidget(saveNetwork);
+    networkRow->addWidget(deleteNetwork_);
+    reloadNetworks(QString());
+
     // Port box and SSL switch share a row.
     auto* portRow = new QHBoxLayout;
     portRow->setContentsMargins(0, 0, 0, 0);
@@ -73,6 +99,7 @@ ConnectDialog::ConnectDialog(QWidget* parent) : QDialog(parent) {
     // The identity block, labels right-aligned as mIRC sets them.
     auto* form = new QFormLayout;
     form->setLabelAlignment(Qt::AlignRight);
+    form->addRow(tr("Network:"), networkRow);
     form->addRow(tr("Nickname:"), nick_);
     form->addRow(tr("Alternative:"), alt_);
     form->addRow(tr("Name:"), name_);
@@ -292,6 +319,115 @@ bool ConnectDialog::newNetwork() const {
 
 void ConnectDialog::setNewNetworkDefault(bool on) {
     newNetwork_->setChecked(on);
+}
+
+void ConnectDialog::reloadNetworks(const QString& name) {
+    networks_ = ServerEntry::loadAll();
+    network_->clear();
+    // The first row is "none of them": what the dialog holds when it was
+    // filled from the current session rather than from a saved network.
+    network_->addItem(tr("(not saved)"), -1);
+    for (int i = 0; i < networks_.size(); ++i) {
+        const ServerEntry& e = networks_.at(i);
+        network_->addItem(e.name.isEmpty() ? e.host : e.name, i);
+        if (!name.isEmpty() && e.name.compare(name, Qt::CaseInsensitive) == 0) {
+            network_->setCurrentIndex(network_->count() - 1);
+        }
+    }
+    deleteNetwork_->setEnabled(network_->currentData().toInt() >= 0);
+}
+
+void ConnectDialog::applyNetwork(const ServerEntry& e) {
+    // Blank identity fields in a saved network mean "the usual", so they
+    // leave what is in the dialog alone rather than emptying it.
+    if (!e.nick.isEmpty()) {
+        nick_->setText(e.nick);
+    }
+    if (!e.alternative.isEmpty()) {
+        alt_->setText(e.alternative);
+    }
+    if (!e.realName.isEmpty()) {
+        name_->setText(e.realName);
+    }
+    if (!e.user.isEmpty()) {
+        email_->setText(e.user);
+    }
+    setServer(e.host, e.port, e.tls);
+    // The credentials always, blank or not: a network saved without a
+    // password must not connect with the last one's.
+    login_->setText(e.login);
+    password_->setText(e.password);
+    sasl_->setChecked(e.sasl);
+    setConnectCommands(e.connectCommands);
+}
+
+void ConnectDialog::saveNetwork() {
+    const ServerEntry current = chosenNetwork();
+    // Offered a name: the network's own when one is picked, else the login —
+    // which, for a bouncer, is usually the most telling thing there is.
+    QString suggestion = current.name;
+    if (suggestion.isEmpty()) {
+        suggestion = login().isEmpty() ? host() : login();
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("Save network"), tr("Name:"),
+                                               QLineEdit::Normal, suggestion, &ok)
+                             .trimmed();
+    if (!ok || name.isEmpty()) {
+        return;
+    }
+
+    QList<ServerEntry> all = ServerEntry::loadAll();
+    auto it = std::find_if(all.begin(), all.end(), [&name](const ServerEntry& e) {
+        return e.name.compare(name, Qt::CaseInsensitive) == 0;
+    });
+    // Saving over an existing name keeps what only the server list edits —
+    // its auto-join and perform — and replaces what this dialog shows.
+    ServerEntry entry = it != all.end() ? *it : ServerEntry{};
+    entry.name = name;
+    entry.host = host();
+    entry.port = port();
+    entry.tls = useTls();
+    entry.nick = nick();
+    entry.alternative = alternative();
+    entry.realName = realName();
+    entry.user = user();
+    entry.login = login();
+    entry.password = password();
+    entry.sasl = useSasl();
+    entry.connectCommands = connectCommands();
+    if (it != all.end()) {
+        *it = entry;
+    } else {
+        all.append(entry);
+    }
+    ServerEntry::saveAll(all);
+    reloadNetworks(name);
+}
+
+void ConnectDialog::deleteNetwork() {
+    const ServerEntry current = chosenNetwork();
+    if (current.name.isEmpty() && current.host.isEmpty()) {
+        return;
+    }
+    const QString label = current.name.isEmpty() ? current.host : current.name;
+    if (QMessageBox::question(this, tr("Delete network"),
+                              tr("Forget the saved network %1?").arg(label)) !=
+        QMessageBox::Yes) {
+        return;
+    }
+    QList<ServerEntry> all = ServerEntry::loadAll();
+    const int at = network_->currentData().toInt();
+    if (at >= 0 && at < all.size()) {
+        all.removeAt(at);
+        ServerEntry::saveAll(all);
+    }
+    reloadNetworks(QString());
+}
+
+ServerEntry ConnectDialog::chosenNetwork() const {
+    const int at = network_->currentData().toInt();
+    return at >= 0 && at < networks_.size() ? networks_.at(at) : ServerEntry{};
 }
 
 }  // namespace miracle::gui

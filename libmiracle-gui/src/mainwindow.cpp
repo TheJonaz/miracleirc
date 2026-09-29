@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include <QAction>
 #include <QApplication>
@@ -17,7 +18,9 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
+#include <QStyledItemDelegate>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
@@ -246,6 +249,29 @@ QUrl updateManifestUrl() {
         "https://cdn.thern.io/deb/dists/stable/main/binary-amd64/Packages"));
 }
 
+/// The tree row of the window in front, marked the way the window itself is:
+/// a one-pixel line in the theme's selection colour. The rest of the row is
+/// drawn as it always is, so the activity colours read the same inside it.
+constexpr int kFrontRole = Qt::UserRole + 1;
+
+class FrontRowDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        const QVariant colour = index.data(kFrontRole);
+        if (!colour.isValid()) {
+            return;
+        }
+        painter->save();
+        painter->setPen(QPen(colour.value<QColor>(), 1));
+        painter->drawRect(option.rect.adjusted(0, 0, -1, -1));
+        painter->restore();
+    }
+};
+
 /// The initial network list: one, opened with the given identity.
 std::vector<std::unique_ptr<ServerConnection>> makeInitialServers(SessionConfig config) {
     std::vector<std::unique_ptr<ServerConnection>> servers;
@@ -394,6 +420,9 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // Standing instructions to op or voice whoever matches, on join.
     autoRules_ = AutoRule::load();
 
+    // Your nick and the other words that highlight a line.
+    loadHighlights();
+
     // Scripting: aliases and on-TEXT handlers defined in earlier runs.
     settings.beginGroup(QStringLiteral("aliases"));
     for (const QString& key : settings.childKeys()) {
@@ -486,11 +515,14 @@ void MainWindow::buildTree() {
     tree_->setHeaderHidden(true);
     tree_->setIndentation(12);
     tree_->setRootIsDecorated(true);
+    tree_->setItemDelegate(new FrontRowDelegate(tree_));
 
-    // A second column holding nothing but a close mark. Drawn as an item
-    // rather than a widget per row: the tree is rebuilt on every line that
-    // arrives, and a busy channel would spend that rebuild making and
-    // destroying buttons.
+    // A second column holding nothing but a close mark, on the network rows.
+    // Drawn as an item rather than a widget per row: the tree is rebuilt on
+    // every line that arrives, and a busy channel would spend that rebuild
+    // making and destroying buttons. The windows beneath have no mark — one
+    // stray click beside a channel's name should not be what leaves it — and
+    // are left from their right-click menu instead.
     tree_->setColumnCount(2);
     // stretchLastSection is on by default and would hand the spare room to
     // the close column, squeezing the names into an ellipsis.
@@ -513,16 +545,49 @@ void MainWindow::buildTree() {
             return;
         }
         if (column == 1 && !item->text(1).isEmpty()) {
-            // A network row closes the whole network; a window row leaves
-            // just that window. Which one this is, is whether it has a target.
-            if (window->target().isEmpty()) {
-                closeNetwork(window->server());
-            } else {
-                leaveWindow(window->server(), window->target());
-            }
+            closeNetwork(window->server());  // only a network row carries the mark
             return;
         }
         activateWindow(window);
+    });
+
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tree_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTreeWidgetItem* item = tree_->itemAt(pos);
+        ChatWindow* window =
+            item != nullptr ? windows_.value(item->data(0, Qt::UserRole).toString(), nullptr)
+                            : nullptr;
+        if (window == nullptr) {
+            return;
+        }
+        // Held by pointer and key rather than by the window: the menu runs its
+        // own event loop, and the window can be gone by the time it returns.
+        ServerConnection* server = window->server();
+        const QString target = window->target();
+        QMenu menu(this);
+        if (target.isEmpty()) {
+            connect(menu.addAction(tr("&Disconnect and close")), &QAction::triggered, this,
+                    [this, server]() {
+                        if (ownsServer(server)) {
+                            closeNetwork(server);
+                        }
+                    });
+        } else if (window->kind() == WindowKind::Channel) {
+            connect(menu.addAction(tr("&Leave %1").arg(target)), &QAction::triggered, this,
+                    [this, server, target]() {
+                        if (ownsServer(server)) {
+                            leaveWindow(server, target);
+                        }
+                    });
+        } else {
+            connect(menu.addAction(tr("&Close")), &QAction::triggered, this,
+                    [this, server, target]() {
+                        if (ownsServer(server)) {
+                            closeWindow(server, target);
+                        }
+                    });
+        }
+        menu.exec(tree_->viewport()->mapToGlobal(pos));
     });
 }
 
@@ -555,9 +620,16 @@ void MainWindow::buildMenus() {
     connect(settings, &QAction::triggered, this, &MainWindow::openSettings);
 
     QMenu* window = menuBar()->addMenu(tr("&Window"));
-    connect(window->addAction(tr("&Tile")), &QAction::triggered, mdi_, &QMdiArea::tileSubWindows);
-    connect(window->addAction(tr("&Cascade")), &QAction::triggered, mdi_,
-            &QMdiArea::cascadeSubWindows);
+    // Tiling and cascading are a choice of layout, and the client keeps to it
+    // until a window is maximised again — see settleWindows.
+    connect(window->addAction(tr("&Tile")), &QAction::triggered, this, [this]() {
+        tiled_ = true;
+        mdi_->tileSubWindows();
+    });
+    connect(window->addAction(tr("&Cascade")), &QAction::triggered, this, [this]() {
+        tiled_ = true;
+        mdi_->cascadeSubWindows();
+    });
     window->addSeparator();
     QAction* next = window->addAction(tr("&Next"));
     next->setShortcut(QKeySequence::NextChild);
@@ -956,6 +1028,10 @@ void MainWindow::openSettings() {
     });
     connect(&dialog, &SettingsDialog::autoRulesChanged, this,
             [this]() { autoRules_ = AutoRule::load(); });
+    connect(&dialog, &SettingsDialog::ignoreListChanged, this, [this]() {
+        ignoreMasks_ = QSettings().value(QStringLiteral("ignore/masks")).toStringList();
+    });
+    connect(&dialog, &SettingsDialog::highlightsChanged, this, &MainWindow::loadHighlights);
     connect(&dialog, &SettingsDialog::fontChanged, this, [this]() {
         // The font is folded in by themeWithOverrides, so re-applying the
         // current theme is what puts it on screen.
@@ -1183,11 +1259,23 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
     sub->setWindowTitle(kind == WindowKind::Status ? tr("Status") : target);
     sub->setAttribute(Qt::WA_DeleteOnClose, false);
     sub->resize(760, 480);
+    // Maximising a window by hand is the way back from Tile or Cascade.
+    connect(sub, &QMdiSubWindow::windowStateChanged, this,
+            [this](Qt::WindowStates, Qt::WindowStates now) {
+                if (now.testFlag(Qt::WindowMaximized)) {
+                    tiled_ = false;
+                }
+            });
     // Maximised, as mIRC does. With a window tree to switch between them,
     // cascaded children mostly get in each other's way — and a cascade
     // quickly places them partly outside the frame, which is worse than
-    // giving each one the whole area.
-    sub->showMaximized();
+    // giving each one the whole area. Unless the windows have been tiled,
+    // when a new one joins them at its normal size.
+    if (tiled_) {
+        sub->show();
+    } else {
+        sub->showMaximized();
+    }
 
     windows_.insert(mapKey, window);
     subWindows_.insert(mapKey, sub);
@@ -1278,12 +1366,7 @@ void MainWindow::closeNetwork(ServerConnection* server) {
     // And the status window, then the network itself.
     const QString statusKey = windowKey(server, QString());
     if (QMdiSubWindow* sub = subWindows_.take(statusKey)) {
-        const bool wasMaximised = sub->isMaximized();
-        mdi_->removeSubWindow(sub);
-        sub->deleteLater();
-        if (wasMaximised) {
-            keepMaximised();
-        }
+        removeSubWindow(sub);
     }
     if (ChatWindow* window = windows_.take(statusKey)) {
         window->deleteLater();
@@ -1309,10 +1392,10 @@ void MainWindow::leaveWindow(ServerConnection* server, const QString& target) {
     if (server == nullptr || target.isEmpty()) {
         return;
     }
-    // A channel we are on is parted, and the Parted event closes the window
-    // when the server confirms it — leaving by closing the window would sit
-    // in the channel with nothing on screen to show for it. Anything else,
-    // including a channel we have already been thrown out of, just closes.
+    // A channel we are on is parted — closing the window alone would sit in
+    // the channel with nothing on screen to show for it — and the part
+    // closes the window. Anything else, including a channel we have already
+    // been thrown out of, just closes.
     const bool joined = server->session().network().channel(target.toStdString()) != nullptr;
     if (joined) {
         ServerConnection* previous = active_;
@@ -1330,17 +1413,7 @@ void MainWindow::closeWindow(ServerConnection* server, const QString& target) {
     }
     const QString mapKey = windowKey(server, target);
     if (QMdiSubWindow* sub = subWindows_.take(mapKey)) {
-        const bool wasMaximised = sub->isMaximized();
-        mdi_->removeSubWindow(sub);
-        sub->deleteLater();
-        // Taking the maximised window away drops every other window back to
-        // its normal geometry, so what is left comes up as a scatter of
-        // small frames — a quartered window where there was one. Put the one
-        // that takes over back to full size. Only when the window that went
-        // was maximised: someone who chose Window → Tile meant it.
-        if (wasMaximised) {
-            keepMaximised();
-        }
+        removeSubWindow(sub);
     }
     if (ChatWindow* window = windows_.take(mapKey)) {
         window->deleteLater();
@@ -1357,19 +1430,56 @@ void MainWindow::markActiveWindow(QMdiSubWindow* active) {
     for (ChatWindow* window : windows_) {
         window->setFrontmost(window == front);
     }
+    refreshTree();  // and its row in the server list
 }
 
-void MainWindow::keepMaximised() {
-    QMdiSubWindow* next = mdi_->activeSubWindow();
-    if (next == nullptr) {
-        const QList<QMdiSubWindow*> rest = mdi_->subWindowList();
-        if (rest.isEmpty()) {
+void MainWindow::removeSubWindow(QMdiSubWindow* sub) {
+    // The window that takes over is chosen here, not left to QMdiArea: its
+    // own choice follows the order windows were added in, so closing a
+    // channel could put another network's status window in front, and what
+    // it does with the maximised state depends on which window it thought
+    // was active at the time — none, when the client is not focused. The
+    // one used most recently before this one is what a person expects back.
+    QMdiSubWindow* next = nullptr;
+    if (sub == mdi_->currentSubWindow()) {
+        const QList<QMdiSubWindow*> history =
+            mdi_->subWindowList(QMdiArea::ActivationHistoryOrder);
+        for (auto it = history.crbegin(); it != history.crend(); ++it) {
+            if (*it != sub) {
+                next = *it;
+                break;
+            }
+        }
+    }
+    mdi_->removeSubWindow(sub);
+    sub->deleteLater();
+    if (next != nullptr) {
+        mdi_->setActiveSubWindow(next);
+    }
+    settleWindows();
+}
+
+void MainWindow::settleWindows() {
+    // Taking a window away can leave the others at the normal geometry they
+    // have carried unused since they were made — a scatter of small frames
+    // that reads as the area having been tiled. Unless the user tiled or
+    // cascaded on purpose, the window in front is put back to full size; and
+    // once more after the event loop has turned, because QMdiArea finishes
+    // its own reshuffle of a removed window later than this call returns.
+    const auto settle = [this]() {
+        if (tiled_) {
             return;
         }
-        next = rest.last();
-    }
-    next->showMaximized();
+        if (QMdiSubWindow* front = mdi_->currentSubWindow()) {
+            if (!front->isMaximized()) {
+                front->showMaximized();
+            }
+        }
+    };
+    settle();
+    QTimer::singleShot(0, this, settle);
 }
+
 void MainWindow::closeWindow(const QString& target) { closeWindow(active_, target); }
 
 void MainWindow::activateWindow(ChatWindow* window) {
@@ -1390,6 +1500,7 @@ void MainWindow::activateWindow(ChatWindow* window) {
             sub->showNormal();
         }
         mdi_->setActiveSubWindow(sub);
+        settleWindows();
     }
     window->clearActivity();
     window->focusInput();
@@ -1473,14 +1584,17 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
                         : prefixes;
     line.detectLinks = detectLinks;
     line.body = formatted(text);
+    // What someone else says, or does, to or about you. Our own lines never
+    // count: saying your own name is not news.
+    const bool mention = (kind == LineKind::Message || kind == LineKind::Action) &&
+                         source != qs(server->session().network().myNick()) &&
+                         isHighlight(server, qs(line.body.text));
+    line.highlight = mention;
     const QDateTime when = line.timestamp;
     window->appendLine(std::move(line));
 
     logLine(server, target, when, kind, source, text);
 
-    const bool mention =
-        kind == LineKind::Message &&
-        text.contains(qs(server->session().network().myNick()), Qt::CaseInsensitive);
     // Marked unless the user is looking at it: another window in front, or
     // the client not in front of anything. The second half is what makes the
     // mark on the window you left open mean something — and changeEvent
@@ -1762,15 +1876,31 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                                   QDateTime::currentDateTime().toString(
                                       QStringLiteral("yyyy-MM-dd HH:mm"))));
                 } else {
-                    // Someone else: their nick is the news; the user@host is
-                    // noise on the join line and stays out of it.
+                    // Someone else: their nick is the news, and their
+                    // user@host beside it unless that is switched off — it
+                    // is what tells a regular from someone wearing their nick.
+                    // Not hunted for links, since user@host is no address.
+                    const bool showHost =
+                        QSettings().value(QStringLiteral("display/joinHosts"), true).toBool() &&
+                        !e.who.host.empty();
+                    const QString who =
+                        showHost ? tr("%1 (%2@%3)").arg(qs(e.who.nick), qs(e.who.user),
+                                                         qs(e.who.host))
+                                 : qs(e.who.nick);
                     appendTo(server, qs(e.channel), LineKind::Join, QString(),
-                         tr("%1 has joined %2").arg(qs(e.who.nick), qs(e.channel)));
+                             tr("%1 has joined %2").arg(who, qs(e.channel)), QString(),
+                             false);
                     applyAutoModes(server, qs(e.channel), e.who);
                 }
                 refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Parted>) {
+                if (e.self && findWindow(server, qs(e.channel)) == nullptr) {
+                    // The echo of a part whose window is already closed —
+                    // /part and the close marks do not wait for it. Nothing
+                    // to say, and nowhere it belongs.
+                    return;
+                }
                 appendTo(server, qs(e.channel), LineKind::Part, QString(),
                      e.reason.empty()
                          ? tr("%1 has left %2").arg(qs(e.who.nick), qs(e.channel))
@@ -2099,6 +2229,17 @@ void MainWindow::cmdPart(const QString& target, const QString& rest) {
         return;
     }
     active_->session().part(channel.toStdString(), remainder.toStdString());
+
+    // The window goes now, not when the server's PART comes back: sometimes
+    // it never does. A bouncer answers a PART for a channel it is not in
+    // itself — one it could not join, or on a network it is not connected to
+    // — by forgetting the channel without a word to the client, and the
+    // window then sat there looking as though the close mark did nothing.
+    // Forgotten here as well, so it is not rejoined next session; the echo,
+    // when it does arrive, finds nothing left to do.
+    active_->session().network().removeChannel(channel.toStdString());
+    closeWindow(active_, channel);
+    refreshTree();
 }
 
 void MainWindow::cmdPartAll(const QString& target, const QString& rest) {
@@ -2667,6 +2808,37 @@ void MainWindow::applyAutoModes(ServerConnection* server, const QString& channel
         "MODE", {channel.toStdString(), std::string("+") + wanted, target.toStdString()});
 }
 
+void MainWindow::loadHighlights() {
+    QSettings settings;
+    highlightOwnNick_ = settings.value(QStringLiteral("highlight/ownNick"), true).toBool();
+    highlightWords_ = settings.value(QStringLiteral("highlight/words")).toStringList();
+}
+
+bool MainWindow::isHighlight(ServerConnection* server, const QString& text) const {
+    QStringList words = highlightWords_;
+    if (highlightOwnNick_ && server != nullptr) {
+        const QString me = qs(server->session().network().myNick());
+        if (!me.isEmpty()) {
+            words.prepend(me);
+        }
+    }
+    // Whole words: a nick of "jon" is not mentioned by "jonas", and a word
+    // is not found inside a longer one. The edges are checked against word
+    // characters only, so "Jonaz:" and "@Jonaz" both still count.
+    for (const QString& word : words) {
+        if (word.isEmpty()) {
+            continue;
+        }
+        const QRegularExpression pattern(
+            QStringLiteral("(?<!\\w)%1(?!\\w)").arg(QRegularExpression::escape(word)),
+            QRegularExpression::CaseInsensitiveOption);
+        if (pattern.match(text).hasMatch()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool MainWindow::isIgnored(const Prefix& from) const {
     if (ignoreMasks_.isEmpty()) {
         return false;
@@ -2941,6 +3113,7 @@ void MainWindow::runWhois(const QString& target, const QString& nick) {
     }
     whoisTarget_ = target;
     whoisOutstanding_ = true;
+    whoisFresh_ = true;
     // "WHOIS nick nick", not "WHOIS nick": the two-argument form routes the
     // question through the server the user is actually on, which is the only
     // one that knows their idle time and signon — a remote server answers the
@@ -2972,6 +3145,16 @@ QString humanDuration(qint64 seconds) {
 
 }  // namespace
 
+void MainWindow::padWhoisWindow() {
+    // The window the answer is going to — or, as appendTo would have it, the
+    // status window when that one has been closed in the meantime.
+    ChatWindow* window = findWindow(whoisTarget_);
+    if (window == nullptr) {
+        window = statusWindow();
+    }
+    window->chatView()->padLastLine();
+}
+
 bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringList& params) {
     // params[0] is always our own nick; params[1] is who was asked about.
     const QString nick = params.value(1);
@@ -2985,6 +3168,11 @@ bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringLi
     // No link hunting in a whois: the user@host it prints is a hostmask, and
     // an address nobody can write to should not look like one.
     const auto line = [&](const QString& body) {
+        // Space before the first line of an answer we asked for; unsolicited
+        // lines are not a block and get none.
+        if (whoisOutstanding_ && std::exchange(whoisFresh_, false)) {
+            padWhoisWindow();
+        }
         appendTo(where, LineKind::Server, QString(), body, QString(), false);
     };
 
@@ -3019,6 +3207,9 @@ bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringLi
             return true;
         case 318:  // RPL_ENDOFWHOIS
         case 369:  // RPL_ENDOFWHOWAS
+            if (whoisOutstanding_ && !whoisFresh_) {
+                padWhoisWindow();  // and after the last, before talk resumes
+            }
             whoisOutstanding_ = false;
             whoisTarget_.clear();
             return true;
@@ -3029,7 +3220,11 @@ bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringLi
             if (!whoisOutstanding_) {
                 return false;
             }
+            if (std::exchange(whoisFresh_, false)) {
+                padWhoisWindow();
+            }
             appendTo(where, LineKind::Error, QString(), tr("%1: %2").arg(nick, text));
+            padWhoisWindow();
             whoisOutstanding_ = false;
             whoisTarget_.clear();
             return true;
@@ -3263,6 +3458,13 @@ void MainWindow::showHelp(const QString& target) {
 void MainWindow::refreshTree() {
     tree_->clear();
 
+    // The window in front, whether or not the client itself is: the current
+    // sub-window survives the application losing focus, where the active one
+    // does not, and the tree should not forget which window you were in.
+    const QMdiSubWindow* current = mdi_->currentSubWindow();
+    const ChatWindow* front =
+        current != nullptr ? qobject_cast<const ChatWindow*>(current->widget()) : nullptr;
+
     QFont bold = tree_->font();
     bold.setBold(true);
 
@@ -3288,6 +3490,9 @@ void MainWindow::refreshTree() {
         networkItem->setToolTip(1, tr("Disconnect and close this network"));
         networkItem->setForeground(1, theme_.dim);
         networkItem->setExpanded(true);
+        if (front != nullptr && front->server() == server.get() && front->target().isEmpty()) {
+            networkItem->setData(0, kFrontRole, theme_.selection);
+        }
         if (server.get() == active_) {
             networkItem->setFont(0, bold);
         }
@@ -3309,11 +3514,12 @@ void MainWindow::refreshTree() {
             auto* item = new QTreeWidgetItem(networkItem);
             item->setText(0, window->target());
             item->setData(0, Qt::UserRole, windowKey(server.get(), window->target()));
-            item->setText(1, QStringLiteral("\u2715"));
-            item->setToolTip(1, window->kind() == WindowKind::Channel
-                                    ? tr("Leave %1 and close the window").arg(window->target())
-                                    : tr("Close this window"));
-            item->setForeground(1, theme_.dim);
+            // No close mark on a window: the name gets the whole row, so the
+            // frame around the front one goes round the row and not a cell.
+            item->setFirstColumnSpanned(true);
+            if (window == front) {
+                item->setData(0, kFrontRole, theme_.selection);
+            }
             // Anything unread goes bold; the colour says what kind of unread
             // it is — someone spoke, something happened, or you were named.
             switch (window->activity()) {
@@ -3757,14 +3963,25 @@ void MainWindow::showConnectDialog() {
     settings.setValue(QStringLiteral("identity/user"), dialog.user());
 
     const bool opening = dialog.shouldConnect() && !dialog.host().isEmpty();
+    // A saved network picked in the dialog names the tree node, and brings
+    // the auto-join and perform the server list keeps for it.
+    const ServerEntry saved = dialog.chosenNetwork();
+    const QString label = saved.name.isEmpty() ? dialog.host() : saved.name;
     if (opening && dialog.newNetwork()) {
         // A fresh network in its own window, carrying this identity. addServer
         // makes it the active one, so the connectToServer below opens it.
-        addServer(next, dialog.host());
+        addServer(next, label);
     } else {
         // OK keeps the identity on the current network; Connect-on-this-network
         // does the same and then opens it just below.
         active_->session().setConfig(next);
+        if (opening) {
+            active_->displayName = label;
+        }
+    }
+    if (opening && !saved.host.isEmpty()) {
+        active_->pendingJoins = saved.channels;
+        active_->perform = saved.perform;
     }
 
     // OK keeps the identity; Connect also opens the connection — on whichever

@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QListWidget>
 #include <QStringList>
 
@@ -15,13 +16,18 @@ class QMenu;
 namespace miracle::gui {
 
 /// Fills `menu` with everything a nick is good for: a query, a whois, the
-/// op and voice modes, CTCP, a kick, a ban, an ignore.
+/// op and voice modes and the standing auto-op and auto-voice, CTCP, a kick,
+/// a ban, an ignore.
 ///
 /// Shared so that a nick in the scrollback offers exactly what the same nick
 /// in the member list offers — two menus that drift apart are worse than one
 /// that is slightly wrong. The caller supplies what to do, because the list
 /// and the window reach the command table by different routes.
-void populateNickMenu(QMenu& menu, const QString& nick,
+///
+/// `mask` is what the auto-op and auto-voice rules are made for: `*!*@host`
+/// when the host is known, since the host is what a rule should follow, and
+/// the bare nick when it is not.
+void populateNickMenu(QMenu& menu, const QString& nick, const QString& mask,
                       const std::function<void(const QString&)>& query,
                       const std::function<void(const QString&)>& whois,
                       const std::function<void(const QString&, const QString&)>& command);
@@ -51,6 +57,10 @@ public:
 
     [[nodiscard]] QStringList nicks() const;
 
+    /// `*!*@host` for someone in the list whose host the server has told us,
+    /// otherwise the nick itself — the narrowest thing a rule can follow.
+    [[nodiscard]] QString maskFor(const QString& nick) const;
+
 protected:
     void paintEvent(QPaintEvent* event) override;
 
@@ -74,6 +84,7 @@ private:
     Theme theme_;
     int backgroundAlpha_ = 255;  ///< 255 = solid.
     QStringList nicks_;
+    QHash<QString, QString> hosts_;  ///< Nick, folded to lower case, → host.
 };
 
 }  // namespace miracle::gui

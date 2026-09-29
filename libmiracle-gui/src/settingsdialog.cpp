@@ -119,12 +119,16 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     QWidget* identPage = buildIdentPage();
     QWidget* mediaPage = buildMediaPage();
     QWidget* autoPage = buildAutoPage();
+    QWidget* ignorePage = buildIgnorePage();
+    QWidget* highlightPage = buildHighlightPage();
     stack_->addWidget(generalPage);
     stack_->addWidget(themesPage);
     stack_->addWidget(colorsPage);
     stack_->addWidget(identPage);
     stack_->addWidget(mediaPage);
     stack_->addWidget(autoPage);
+    stack_->addWidget(ignorePage);
+    stack_->addWidget(highlightPage);
 
     // The category tree on the left, grouped the way mIRC groups these: the
     // ident daemon lives under Connect, the colours under Display.
@@ -150,8 +154,15 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     auto* mediaItem = new QTreeWidgetItem(tree, {tr("Sharing")});
     mediaItem->setData(0, Qt::UserRole, stack_->indexOf(mediaPage));
 
-    auto* autoItem = new QTreeWidgetItem(tree, {tr("Auto op/voice")});
+    // What happens to the people and words in a channel: what catches your
+    // eye, who is given a mode, who is not heard at all.
+    auto* ircNode = new QTreeWidgetItem(tree, {tr("IRC")});
+    auto* highlightItem = new QTreeWidgetItem(ircNode, {tr("Highlight")});
+    highlightItem->setData(0, Qt::UserRole, stack_->indexOf(highlightPage));
+    auto* autoItem = new QTreeWidgetItem(ircNode, {tr("Auto op/voice")});
     autoItem->setData(0, Qt::UserRole, stack_->indexOf(autoPage));
+    auto* ignoreItem = new QTreeWidgetItem(ircNode, {tr("Ignore")});
+    ignoreItem->setData(0, Qt::UserRole, stack_->indexOf(ignorePage));
 
     tree->expandAll();
     connect(tree, &QTreeWidget::currentItemChanged, this,
@@ -192,6 +203,15 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     connect(buttons, &QDialogButtonBox::helpRequested, this, []() {
         QDesktopServices::openUrl(QUrl(QStringLiteral("https://miracle.thern.io")));
     });
+    // No button answers Enter. Every page saves as it is edited, so there is
+    // nothing Enter needs to confirm — and the lists take a word or a mask
+    // with Enter, which would otherwise close the dialog in the same stroke.
+    for (QAbstractButton* button : buttons->buttons()) {
+        if (auto* push = qobject_cast<QPushButton*>(button)) {
+            push->setAutoDefault(false);
+            push->setDefault(false);
+        }
+    }
 
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(body, 1);
@@ -533,8 +553,16 @@ QWidget* SettingsDialog::buildGeneralPage() {
     startLayout->addWidget(startBox);
     startLayout->addWidget(startNote);
 
+    auto* eventsGroup = new QGroupBox(tr("Events"), page);
+    auto* eventsLayout = new QVBoxLayout(eventsGroup);
+    eventsLayout->addWidget(boolBox(
+        tr("Show user@host when someone joins"), QStringLiteral("display/joinHosts"), true,
+        tr("\"fred (fred@example.net) has joined\" rather than \"fred has joined\" — "
+           "the host is what an auto-op or ignore rule is made from.")));
+
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(notifyGroup);
+    layout->addWidget(eventsGroup);
     layout->addWidget(logGroup);
     layout->addWidget(startGroup);
     layout->addStretch();
@@ -594,6 +622,8 @@ QWidget* SettingsDialog::buildAutoPage() {
         channel->clear();
         showAutoRules();
     });
+    connect(mask, &QLineEdit::returnPressed, add, &QPushButton::click);
+    connect(channel, &QLineEdit::returnPressed, add, &QPushButton::click);
     connect(remove, &QPushButton::clicked, this, [this]() {
         QTreeWidgetItem* item = autoTree_->currentItem();
         if (item == nullptr) {
@@ -635,6 +665,174 @@ void SettingsDialog::showAutoRules() {
         item->setData(0, Qt::UserRole, rule.encoded());
     }
     autoTree_->resizeColumnToContents(0);
+}
+
+QWidget* SettingsDialog::buildIgnorePage() {
+    auto* page = new QWidget(this);
+    auto* group = new QGroupBox(tr("Ignore"), page);
+
+    auto* blurb = new QLabel(
+        tr("Messages, notices and CTCPs from anyone whose <tt>nick!user@host</tt> "
+           "matches a mask here never reach a window. A bare nick becomes "
+           "<tt>nick!*@*</tt>; <tt>*!*@some.host</tt> keeps someone out whatever nick "
+           "they take. The same list <tt>/ignore</tt> and <tt>/unignore</tt> edit, and "
+           "Ignore on a nick's right-click menu adds to."),
+        group);
+    blurb->setWordWrap(true);
+    blurb->setTextFormat(Qt::RichText);
+
+    ignoreTree_ = new QTreeWidget(group);
+    ignoreTree_->setColumnCount(1);
+    ignoreTree_->setHeaderLabels({tr("Mask")});
+    ignoreTree_->setRootIsDecorated(false);
+    ignoreTree_->setSelectionMode(QAbstractItemView::SingleSelection);
+    showIgnoreMasks();
+
+    auto* mask = new QLineEdit(group);
+    mask->setPlaceholderText(tr("*!*@some.host, or a nick"));
+    auto* add = new QPushButton(tr("&Add"), group);
+    auto* remove = new QPushButton(tr("&Remove"), group);
+
+    const auto store = [](const QStringList& masks) {
+        QSettings().setValue(QStringLiteral("ignore/masks"), masks);
+    };
+    const auto addMask = [this, mask, store]() {
+        if (mask->text().trimmed().isEmpty()) {
+            return;
+        }
+        const QString normal = normalizedMask(mask->text());
+        QStringList masks = QSettings().value(QStringLiteral("ignore/masks")).toStringList();
+        if (!masks.contains(normal)) {
+            masks.append(normal);
+            store(masks);
+            emit ignoreListChanged();
+        }
+        mask->clear();
+        showIgnoreMasks();
+    };
+    connect(add, &QPushButton::clicked, this, addMask);
+    connect(mask, &QLineEdit::returnPressed, this, addMask);
+    connect(remove, &QPushButton::clicked, this, [this, store]() {
+        QTreeWidgetItem* item = ignoreTree_->currentItem();
+        if (item == nullptr) {
+            return;
+        }
+        QStringList masks = QSettings().value(QStringLiteral("ignore/masks")).toStringList();
+        masks.removeAll(item->text(0));
+        store(masks);
+        emit ignoreListChanged();
+        showIgnoreMasks();
+    });
+
+    auto* form = new QFormLayout;
+    form->addRow(tr("Ignore"), mask);
+
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addWidget(ignoreTree_, 1);
+    groupLayout->addLayout(form);
+    groupLayout->addLayout(buttons);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
+    return page;
+}
+
+void SettingsDialog::showIgnoreMasks() {
+    ignoreTree_->clear();
+    for (const QString& mask :
+         QSettings().value(QStringLiteral("ignore/masks")).toStringList()) {
+        new QTreeWidgetItem(ignoreTree_, {mask});
+    }
+}
+
+QWidget* SettingsDialog::buildHighlightPage() {
+    auto* page = new QWidget(this);
+    auto* group = new QGroupBox(tr("Highlight"), page);
+
+    auto* blurb = new QLabel(
+        tr("A line that says your nick, or one of the words below, is marked in the "
+           "scrollback, turns its channel orange in the server list, and raises a "
+           "notification. Matched as whole words, whatever the case."),
+        group);
+    blurb->setWordWrap(true);
+
+    QSettings settings;
+    auto* ownNick = new QCheckBox(tr("Highlight my own nickname"), group);
+    ownNick->setChecked(settings.value(QStringLiteral("highlight/ownNick"), true).toBool());
+    connect(ownNick, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("highlight/ownNick"), on);
+        emit highlightsChanged();
+    });
+
+    wordsTree_ = new QTreeWidget(group);
+    wordsTree_->setColumnCount(1);
+    wordsTree_->setHeaderLabels({tr("Also highlight")});
+    wordsTree_->setRootIsDecorated(false);
+    wordsTree_->setSelectionMode(QAbstractItemView::SingleSelection);
+    showHighlightWords();
+
+    auto* word = new QLineEdit(group);
+    word->setPlaceholderText(tr("a word, a name, a nick you also go by"));
+    auto* add = new QPushButton(tr("&Add"), group);
+    auto* remove = new QPushButton(tr("&Remove"), group);
+
+    const auto addWord = [this, word]() {
+        const QString text = word->text().trimmed();
+        if (text.isEmpty()) {
+            return;
+        }
+        QStringList words = QSettings().value(QStringLiteral("highlight/words")).toStringList();
+        if (!words.contains(text, Qt::CaseInsensitive)) {
+            words.append(text);
+            QSettings().setValue(QStringLiteral("highlight/words"), words);
+            emit highlightsChanged();
+        }
+        word->clear();
+        showHighlightWords();
+    };
+    connect(add, &QPushButton::clicked, this, addWord);
+    connect(word, &QLineEdit::returnPressed, this, addWord);
+    connect(remove, &QPushButton::clicked, this, [this]() {
+        QTreeWidgetItem* item = wordsTree_->currentItem();
+        if (item == nullptr) {
+            return;
+        }
+        QStringList words = QSettings().value(QStringLiteral("highlight/words")).toStringList();
+        words.removeAll(item->text(0));
+        QSettings().setValue(QStringLiteral("highlight/words"), words);
+        emit highlightsChanged();
+        showHighlightWords();
+    });
+
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addWidget(ownNick);
+    groupLayout->addWidget(wordsTree_, 1);
+    groupLayout->addWidget(word);
+    groupLayout->addLayout(buttons);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
+    return page;
+}
+
+void SettingsDialog::showHighlightWords() {
+    wordsTree_->clear();
+    for (const QString& word :
+         QSettings().value(QStringLiteral("highlight/words")).toStringList()) {
+        new QTreeWidgetItem(wordsTree_, {word});
+    }
 }
 
 QWidget* SettingsDialog::buildMediaPage() {

@@ -60,16 +60,29 @@ signals:
     /// The auto op/voice list was edited here; the window re-reads it.
     void autoRulesChanged();
 
+    /// The ignore list was edited here; the window re-reads it.
+    void ignoreListChanged();
+
+    /// Whether your own nick highlights, or the list of other words that do,
+    /// was changed here; the window re-reads both.
+    void highlightsChanged();
+
 private:
     /// The three panel opacities as the sliders have them; each slider writes
     /// its own field and the whole set goes out with every change.
     PanelOpacity opacity_;
     QTreeWidget* autoTree_ = nullptr;
+    QTreeWidget* ignoreTree_ = nullptr;
+    QTreeWidget* wordsTree_ = nullptr;
 
     [[nodiscard]] QWidget* buildIdentPage();
     [[nodiscard]] QWidget* buildMediaPage();
     [[nodiscard]] QWidget* buildAutoPage();
     void showAutoRules();
+    [[nodiscard]] QWidget* buildIgnorePage();
+    void showIgnoreMasks();
+    [[nodiscard]] QWidget* buildHighlightPage();
+    void showHighlightWords();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme,
                                            const Theme& themeColors);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);

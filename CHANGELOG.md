@@ -15,6 +15,22 @@ Working towards 0.7.0.
 
 ### Added
 
+- **A binary translator.** A line written in ones and zeros —
+  `01101000 01101001` — is shown with what it says after it, `(hi)`, in
+  grey. `/binary <text>` sends your own that way, over several lines when
+  it is long. Under Settings → IRC → Messages, on by default.
+- **Nicks named in a line are clickable**, as the one at its start is: a
+  click on someone in the channel, or the person in a query, opens their
+  menu. With a nick palette they wear their own colour.
+- **CTCP and private notices land in the window in front**, where they are
+  seen — who asked for your VERSION, and someone's `/notice` to you. The
+  server's own notices stay in the status window. Each can be turned back
+  off under Settings → IRC → Messages.
+- **Notifications have one switch for all of it**, under View →
+  Notifications and Settings → General, with the desktop popup and the
+  sound as their own switches beneath it. The sound used to be tied to the
+  popup.
+
 - **Saved networks in the Connect dialog.** A Network row at the top picks
   one — every field fills in, login and password included — and Save keeps
   what the fields hold under a name, so two ZNC users, or one user's two
@@ -165,6 +181,10 @@ Working towards 0.7.0.
 
 ### Changed
 
+- **A new private message opens behind the window you are in**, rather
+  than taking the edit box away mid-sentence. The server list shows it with
+  the number of lines waiting — `bob (3)`. Settings → IRC → Messages brings
+  the old way back.
 - **No close mark on channels in the server list.** One stray click beside a
   name should not be what leaves a channel; it is on the right-click menu
   now, and on the channel's own topic bar. Networks keep theirs.

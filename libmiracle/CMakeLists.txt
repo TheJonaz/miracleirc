@@ -6,6 +6,7 @@
 # needs a socket or a widget lives in a layer above this one.
 
 add_library(miracle
+    src/binary.cpp
     src/casemap.cpp
     src/eventbus.cpp
     src/events.cpp

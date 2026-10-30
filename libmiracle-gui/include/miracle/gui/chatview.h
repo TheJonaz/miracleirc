@@ -9,6 +9,7 @@
 #include <QVector>
 
 #include <deque>
+#include <functional>
 #include <memory>
 
 #include "miracle/format.h"
@@ -108,6 +109,10 @@ public:
     /// network about what a channel name looks like.
     void setChannelTypes(QString chanTypes);
 
+    /// Says whether a word in a line names someone, so that it is clickable
+    /// like the nick at the start of a line. Asked as each line arrives.
+    void setNickResolver(std::function<bool(const QString&)> resolver);
+
     [[nodiscard]] QString selectedText() const;
     [[nodiscard]] bool hasSelection() const;
     [[nodiscard]] int lineCount() const noexcept { return static_cast<int>(entries_.size()); }
@@ -140,8 +145,8 @@ protected:
 
 private:
     /// The nick the point falls on: a line's `<nick>` is a handle for that
-    /// person, not just text. Empty when the point is in the body, on a line
-    /// nobody said, or past the end.
+    /// person, not just text, and so is a nick named in the body. Empty when
+    /// the point is on anything else.
     [[nodiscard]] QString nickAt(const QPoint& point) const;
 
     /// A line plus everything derived from it that is worth keeping.
@@ -189,6 +194,7 @@ private:
     Theme theme_;
     QString timestampFormat_ = QStringLiteral("HH:mm");
     QString chanTypes_ = QStringLiteral("#&");
+    std::function<bool(const QString&)> isNick_;
     int scrollbackLimit_ = 5000;
     int totalHeight_ = 0;
     bool heightsDirty_ = true;

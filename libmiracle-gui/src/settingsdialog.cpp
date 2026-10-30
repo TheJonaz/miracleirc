@@ -121,6 +121,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     QWidget* autoPage = buildAutoPage();
     QWidget* ignorePage = buildIgnorePage();
     QWidget* highlightPage = buildHighlightPage();
+    QWidget* messagesPage = buildMessagesPage();
     stack_->addWidget(generalPage);
     stack_->addWidget(themesPage);
     stack_->addWidget(colorsPage);
@@ -129,6 +130,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     stack_->addWidget(autoPage);
     stack_->addWidget(ignorePage);
     stack_->addWidget(highlightPage);
+    stack_->addWidget(messagesPage);
 
     // The category tree on the left, grouped the way mIRC groups these: the
     // ident daemon lives under Connect, the colours under Display.
@@ -157,6 +159,8 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     // What happens to the people and words in a channel: what catches your
     // eye, who is given a mode, who is not heard at all.
     auto* ircNode = new QTreeWidgetItem(tree, {tr("IRC")});
+    auto* messagesItem = new QTreeWidgetItem(ircNode, {tr("Messages")});
+    messagesItem->setData(0, Qt::UserRole, stack_->indexOf(messagesPage));
     auto* highlightItem = new QTreeWidgetItem(ircNode, {tr("Highlight")});
     highlightItem->setData(0, Qt::UserRole, stack_->indexOf(highlightPage));
     auto* autoItem = new QTreeWidgetItem(ircNode, {tr("Auto op/voice")});
@@ -471,13 +475,26 @@ QWidget* SettingsDialog::buildGeneralPage() {
         return box;
     };
 
+    // One switch for all of it — the same as View → Notifications — and one
+    // for each way of being told, hanging off it as the log kinds do below.
     auto* notifyGroup = new QGroupBox(tr("Notifications"), page);
     auto* notifyLayout = new QVBoxLayout(notifyGroup);
-    notifyLayout->addWidget(boolBox(tr("Show a desktop notification on a mention or private message"),
-                                    QStringLiteral("notify/enabled"), true,
-                                    tr("Needs a system tray to show the notification.")));
-    notifyLayout->addWidget(boolBox(tr("Beep as well"), QStringLiteral("notify/beep"), true,
-                                    tr("Play the system alert sound.")));
+    auto* notifyMaster = boolBox(tr("Tell me about a mention or a private message"),
+                                 QStringLiteral("notify/enabled"), true,
+                                 tr("Off silences both of the below. Also under View → "
+                                    "Notifications."));
+    notifyLayout->addWidget(notifyMaster);
+    auto* notifyWays = new QWidget(notifyGroup);
+    auto* notifyWaysLayout = new QVBoxLayout(notifyWays);
+    notifyWaysLayout->setContentsMargins(18, 0, 0, 0);
+    notifyWaysLayout->addWidget(boolBox(tr("With a desktop notification"),
+                                        QStringLiteral("notify/desktop"), true,
+                                        tr("Needs a system tray to show the notification.")));
+    notifyWaysLayout->addWidget(boolBox(tr("With a sound"), QStringLiteral("notify/beep"), true,
+                                        tr("Play the system alert sound.")));
+    notifyWays->setEnabled(notifyMaster->isChecked());
+    connect(notifyMaster, &QCheckBox::toggled, notifyWays, &QWidget::setEnabled);
+    notifyLayout->addWidget(notifyWays);
 
     auto* logGroup = new QGroupBox(tr("Logging"), page);
     auto* logLayout = new QVBoxLayout(logGroup);
@@ -749,6 +766,55 @@ void SettingsDialog::showIgnoreMasks() {
          QSettings().value(QStringLiteral("ignore/masks")).toStringList()) {
         new QTreeWidgetItem(ignoreTree_, {mask});
     }
+}
+
+QWidget* SettingsDialog::buildMessagesPage() {
+    auto* page = new QWidget(this);
+    QSettings settings;
+
+    const auto boolBox = [&](QWidget* parent, const QString& label, const QString& key,
+                             bool fallback, const QString& tip) {
+        auto* box = new QCheckBox(label, parent);
+        box->setChecked(settings.value(key, fallback).toBool());
+        box->setToolTip(tip);
+        connect(box, &QCheckBox::toggled, this, [key](bool on) {
+            QSettings().setValue(key, on);
+        });
+        return box;
+    };
+
+    auto* whereGroup = new QGroupBox(tr("Where they land"), page);
+    auto* whereLayout = new QVBoxLayout(whereGroup);
+    whereLayout->addWidget(boolBox(
+        whereGroup, tr("Show CTCP requests and replies in the window in front"),
+        QStringLiteral("routing/ctcpInFront"), true,
+        tr("Who asked for your VERSION, and what theirs is, where you are looking. Off "
+           "puts them in the channel they came to, or the status window.")));
+    whereLayout->addWidget(boolBox(
+        whereGroup, tr("Show private notices in the window in front"),
+        QStringLiteral("routing/noticesInFront"), true,
+        tr("A /notice to you from someone, and one you send to a nick with no window "
+           "open. Off puts them in the status window. The server's own notices stay "
+           "there either way.")));
+    whereLayout->addWidget(boolBox(
+        whereGroup, tr("Bring a new private message to the front"),
+        QStringLiteral("routing/raiseQueries"), false,
+        tr("Off opens it behind the window you are in, and the server list shows it "
+           "with the number of lines waiting.")));
+
+    auto* binaryGroup = new QGroupBox(tr("Binary"), page);
+    auto* binaryLayout = new QVBoxLayout(binaryGroup);
+    binaryLayout->addWidget(boolBox(
+        binaryGroup, tr("Translate messages written in ones and zeros"),
+        QStringLiteral("binary/translate"), true,
+        tr("\"01101000 01101001\" is shown with \"(hi)\" after it. /binary <text> "
+           "sends your own that way.")));
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(whereGroup);
+    layout->addWidget(binaryGroup);
+    layout->addStretch();
+    return page;
 }
 
 QWidget* SettingsDialog::buildHighlightPage() {

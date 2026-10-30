@@ -51,6 +51,8 @@
 #include <QProcess>
 #include <QTimer>
 
+#include "miracle/binary.h"
+#include "miracle/casemap.h"
 #include "miracle/gui/aboutdialog.h"
 #include "miracle/gui/autorule.h"
 #include "miracle/gui/channellistdialog.h"
@@ -613,6 +615,21 @@ void MainWindow::buildMenus() {
     QMenu* view = menuBar()->addMenu(tr("&View"));
     connect(view->addAction(tr("&Notes...")), &QAction::triggered, this,
             &MainWindow::showNotes);
+
+    // Every beep and popup at once, a click away for a meeting or a film;
+    // which of the two you get is in Settings. Re-read as the menu opens, in
+    // case Settings changed it.
+    QAction* notifications = view->addAction(tr("N&otifications"));
+    notifications->setCheckable(true);
+    const auto readNotifications = [notifications]() {
+        notifications->setChecked(
+            QSettings().value(QStringLiteral("notify/enabled"), true).toBool());
+    };
+    readNotifications();
+    connect(view, &QMenu::aboutToShow, this, readNotifications);
+    connect(notifications, &QAction::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("notify/enabled"), on);
+    });
 
     QAction* settings = view->addAction(tr("&Settings..."));
     settings->setShortcut(QKeySequence::Preferences);
@@ -1212,11 +1229,12 @@ ChatWindow* MainWindow::findWindow(const QString& target) const {
 }
 
 ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& target,
-                                   WindowKind kind) {
+                                   WindowKind kind, bool background) {
     const QString mapKey = windowKey(server, target);
     if (ChatWindow* existing = windows_.value(mapKey, nullptr)) {
         return existing;
     }
+    QMdiSubWindow* wasInFront = mdi_->currentSubWindow();
 
     auto* window = new ChatWindow(kind, target, this);
     window->setServer(server);
@@ -1224,6 +1242,18 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
     window->setPanelOpacity(panelOpacity_);  // match the window to the current setting
     window->chatView()->setChannelTypes(
         qs(std::string(server->session().network().isupport().chanTypes())));
+    // Which words in a line are people, for making them clickable: the
+    // members of a channel as they are when the line arrives, or the one
+    // person a query is with.
+    window->chatView()->setNickResolver([server, target, kind](const QString& word) {
+        const Network& network = server->session().network();
+        if (kind == WindowKind::Query) {
+            return iequals(word.toStdString(), target.toStdString(), network.caseMapping());
+        }
+        const Channel* channel = network.channel(target.toStdString());
+        return channel != nullptr &&
+               channel->findUser(word.toStdString(), network.caseMapping()) != nullptr;
+    });
 
     connect(window, &ChatWindow::inputSubmitted, this, &MainWindow::handleInput);
     connect(window, &ChatWindow::activityChanged, this, &MainWindow::refreshTree);
@@ -1279,11 +1309,24 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
 
     windows_.insert(mapKey, window);
     subWindows_.insert(mapKey, sub);
+    // Showing a sub-window makes it the active one; in the background, the
+    // window that was in front is given its place back.
+    if (background && wasInFront != nullptr) {
+        mdi_->setActiveSubWindow(wasInFront);
+        settleWindows();
+    }
     refreshTree();
     return window;
 }
 ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
     return openWindow(active_, target, kind);
+}
+
+QString MainWindow::frontTarget(ServerConnection* server) const {
+    const QMdiSubWindow* current = mdi_->currentSubWindow();
+    const auto* front =
+        current != nullptr ? qobject_cast<const ChatWindow*>(current->widget()) : nullptr;
+    return front != nullptr && front->server() == server ? front->target() : kStatusKey;
 }
 
 bool MainWindow::ownsServer(const ServerConnection* server) const {
@@ -1559,8 +1602,20 @@ QString MainWindow::prefixIn(ServerConnection* server, const QString& channel,
 }
 
 void MainWindow::appendTo(ServerConnection* server, const QString& target, LineKind kind,
-                          const QString& source, const QString& text, const QString& prefixes,
+                          const QString& source, const QString& text_, const QString& prefixes,
                           bool detectLinks) {
+    // A line in ones and zeros gets what it says after it, in parentheses and
+    // in grey — the bits are still there to see, the meaning beside them.
+    QString text = text_;
+    const bool spoken = kind == LineKind::Message || kind == LineKind::OwnMessage ||
+                        kind == LineKind::Action || kind == LineKind::Notice;
+    if (spoken && QSettings().value(QStringLiteral("binary/translate"), true).toBool()) {
+        const std::string decoded = fromBinary(formatted(text).text);
+        if (!decoded.empty()) {
+            text += QStringLiteral(" \x03" "14(%1)\x0f").arg(qs(decoded));
+        }
+    }
+
     ChatWindow* window = findWindow(server, target);
     if (window == nullptr) {
         // Anything with nowhere to go lands in the network's status window
@@ -1601,6 +1656,11 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     // clears it the moment you come back to it.
     if (window != activeWindow() || !isActiveWindow()) {
         window->noteActivity(activityFor(kind, mention));
+        // Counted for a query, whose row in the server list says how many
+        // lines are waiting, since it is no longer opened in front.
+        if (window->kind() == WindowKind::Query && spoken && kind != LineKind::OwnMessage) {
+            window->noteUnreadLine();
+        }
     }
 
     // A desktop notification when something worth looking up from another
@@ -1647,6 +1707,9 @@ void MainWindow::notify(const QString& title, const QString& body) {
     }
     if (settings.value(QStringLiteral("notify/beep"), true).toBool()) {
         QApplication::beep();
+    }
+    if (!settings.value(QStringLiteral("notify/desktop"), true).toBool()) {
+        return;
     }
     if (tray_ != nullptr && QSystemTrayIcon::supportsMessages()) {
         // The body is the display text; strip colour codes so the popup is
@@ -1809,10 +1872,13 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
                 // A private message with no window yet opens one — that is
                 // what a query is, and burying it in the status window loses
-                // conversations.
+                // conversations. Behind the window in front, unless asked
+                // otherwise: the server list marks it, with a count.
                 const QString from = qs(e.from.nick);
                 if (findWindow(server, from) == nullptr) {
-                    openWindow(server, from, WindowKind::Query);
+                    const bool raise =
+                        QSettings().value(QStringLiteral("routing/raiseQueries"), false).toBool();
+                    openWindow(server, from, WindowKind::Query, !raise);
                 }
                 appendTo(server, from, e.action ? LineKind::Action : LineKind::Message, from, qs(e.text));
                 if (!textEvents_.isEmpty() && !e.action) {
@@ -1826,8 +1892,16 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 if (isIgnored(e.from)) {
                     return;
                 }
-                const QString target =
-                    server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey;
+                // A channel notice in its channel. One to you from a person
+                // in the window in front, where it will be read, unless that
+                // is switched off; the server's own stay in the status window.
+                QString target = kStatusKey;
+                if (server->session().network().isChannel(e.target)) {
+                    target = qs(e.target);
+                } else if (!e.from.isServer() &&
+                           QSettings().value(QStringLiteral("routing/noticesInFront"), true).toBool()) {
+                    target = frontTarget(server);
+                }
                 appendTo(server, target, LineKind::Notice, qs(e.from.nick), qs(e.text));
 
             } else if constexpr (std::is_same_v<T, CtcpRequest>) {
@@ -1843,10 +1917,15 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     return;
                 }
                 // The session has already answered the ones it knows; this is
-                // the record that it happened. A channel CTCP shows in the
-                // channel, a private one in the status window.
+                // the record that it happened. In the window in front, so a
+                // VERSION is seen; or, with that off, a channel CTCP in the
+                // channel and a private one in the status window.
+                const bool inFront =
+                    QSettings().value(QStringLiteral("routing/ctcpInFront"), true).toBool();
                 const QString where =
-                    server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey;
+                    inFront ? frontTarget(server)
+                    : server->session().network().isChannel(e.target) ? qs(e.target)
+                                                                       : kStatusKey;
                 const QString args = qs(e.args);
                 appendTo(server, where, LineKind::Server, QString(),
                          tr("[ctcp] %1 requested %2%3")
@@ -1857,10 +1936,15 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 if (isIgnored(e.from)) {
                     return;
                 }
-                // The reply to a request we sent — shown where a query with
-                // that person is open, otherwise in the status window.
+                // The reply to a request we sent — in the window in front, or
+                // with that off where a query with that person is open,
+                // otherwise in the status window.
+                const bool inFront =
+                    QSettings().value(QStringLiteral("routing/ctcpInFront"), true).toBool();
                 const QString where =
-                    findWindow(server, qs(e.from.nick)) != nullptr ? qs(e.from.nick) : kStatusKey;
+                    inFront ? frontTarget(server)
+                    : findWindow(server, qs(e.from.nick)) != nullptr ? qs(e.from.nick)
+                                                                      : kStatusKey;
                 appendTo(server, where, LineKind::Server, QString(),
                          tr("[ctcp] %1 replied: %2 %3")
                              .arg(qs(e.from.nick), qs(e.command), qs(e.args)));
@@ -2076,6 +2160,8 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"notice", "/notice <target> <text>", "send a notice", &MainWindow::cmdNotice},
         {"say", "/say <text>", "send to this window, slashes and all", &MainWindow::cmdSay},
         {"me", "/me <text>", "send an action to this window", &MainWindow::cmdMe},
+        {"binary", "/binary <text>", "send to this window in ones and zeros",
+         &MainWindow::cmdBinary},
         {"describe", "/describe <target> <text>", "send an action to a named target",
          &MainWindow::cmdDescribe},
         {"amsg", "/amsg <text>", "send to every channel you are on", &MainWindow::cmdAmsg},
@@ -2291,7 +2377,11 @@ void MainWindow::cmdNotice(const QString& target, const QString& rest) {
         return;
     }
     active_->session().notice(to.toStdString(), body.toStdString());
-    appendTo(to, LineKind::Notice, qs(active_->session().network().myNick()), body);
+    // Where it was typed, when there is no window of its own to go to.
+    const bool here = findWindow(to) == nullptr &&
+                      QSettings().value(QStringLiteral("routing/noticesInFront"), true).toBool();
+    appendTo(here ? target : to, LineKind::Notice, qs(active_->session().network().myNick()),
+             body);
 }
 
 void MainWindow::cmdSay(const QString& target, const QString& rest) {
@@ -2312,6 +2402,45 @@ void MainWindow::cmdMe(const QString& target, const QString& rest) {
     }
     active_->session().action(target.toStdString(), rest.toStdString());
     appendTo(target, LineKind::Action, qs(active_->session().network().myNick()), rest);
+}
+
+void MainWindow::cmdBinary(const QString& target, const QString& rest) {
+    if (rest.trimmed().isEmpty()) {
+        usageError(target, QStringLiteral("binary"));
+        return;
+    }
+    if (target.isEmpty()) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("No target for this window — try /join #channel"));
+        return;
+    }
+    // Nine bytes on the wire for each one of text, so a line holds about
+    // fifty. Longer text goes as several lines, cut between characters so
+    // that each line reads back on its own.
+    constexpr qsizetype kBytesPerLine = 40;
+    const QString nick = qs(active_->session().network().myNick());
+    QString chunk;
+    const auto flush = [&]() {
+        if (chunk.isEmpty()) {
+            return;
+        }
+        const std::string bits = toBinary(chunk.toStdString());
+        active_->session().privmsg(target.toStdString(), bits);
+        appendTo(target, LineKind::OwnMessage, nick, qs(bits));
+        chunk.clear();
+    };
+    for (qsizetype i = 0; i < rest.size(); ++i) {
+        // A surrogate pair is one character; it is not split.
+        const qsizetype width =
+            rest.at(i).isHighSurrogate() && i + 1 < rest.size() ? 2 : 1;
+        const QString character = rest.mid(i, width);
+        if (chunk.toUtf8().size() + character.toUtf8().size() > kBytesPerLine) {
+            flush();
+        }
+        chunk += character;
+        i += width - 1;
+    }
+    flush();
 }
 
 void MainWindow::cmdDescribe(const QString& target, const QString& rest) {
@@ -3512,7 +3641,11 @@ void MainWindow::refreshTree() {
 
         for (ChatWindow* window : owned) {
             auto* item = new QTreeWidgetItem(networkItem);
-            item->setText(0, window->target());
+            // A query says how many lines are waiting in it, as it no longer
+            // comes to the front by itself.
+            item->setText(0, window->kind() == WindowKind::Query && window->unreadLines() > 0
+                                 ? tr("%1 (%2)").arg(window->target()).arg(window->unreadLines())
+                                 : window->target());
             item->setData(0, Qt::UserRole, windowKey(server.get(), window->target()));
             // No close mark on a window: the name gets the whole row, so the
             // frame around the front one goes round the row and not a cell.

@@ -261,10 +261,16 @@ void ChatWindow::noteActivity(Activity level) {
 }
 
 void ChatWindow::clearActivity() {
-    if (activity_ == Activity::None) {
+    if (activity_ == Activity::None && unreadLines_ == 0) {
         return;
     }
     activity_ = Activity::None;
+    unreadLines_ = 0;
+    emit activityChanged();
+}
+
+void ChatWindow::noteUnreadLine() {
+    ++unreadLines_;
     emit activityChanged();
 }
 

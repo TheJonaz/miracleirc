@@ -158,6 +158,10 @@ void ChatView::setChannelTypes(QString chanTypes) {
     viewport()->update();
 }
 
+void ChatView::setNickResolver(std::function<bool(const QString&)> resolver) {
+    isNick_ = std::move(resolver);
+}
+
 // --- building -------------------------------------------------------------
 
 void ChatView::buildEntry(Entry& entry) const {
@@ -270,14 +274,58 @@ void ChatView::buildEntry(Entry& entry) const {
     if (line.detectLinks) {
         entry.links = detectLinks(text.toStdString(), chanTypes_.toStdString());
     }
+    // People named in the body: each word made of the characters a nick may
+    // hold, asked about in turn. Not inside a link already found, and not a
+    // single letter, which in prose is far more often a word than a person.
+    if (isNick_ && !line.source.isEmpty()) {
+        const auto isNickChar = [](QChar c) {
+            return c.isLetterOrNumber() || QStringLiteral("[]\\`_^{|}-").contains(c);
+        };
+        int i = entry.bodyOffset;
+        while (i < text.size()) {
+            if (!isNickChar(text.at(i))) {
+                ++i;
+                continue;
+            }
+            const int start = i;
+            while (i < text.size() && isNickChar(text.at(i))) {
+                ++i;
+            }
+            const QString word = text.mid(start, i - start);
+            if (word.size() < 2 || !isNick_(word)) {
+                continue;
+            }
+            Link link;
+            link.kind = LinkKind::Nick;
+            link.begin = static_cast<std::size_t>(text.left(start).toUtf8().size());
+            link.length = static_cast<std::size_t>(word.toUtf8().size());
+            link.target = word.toStdString();
+            const bool overlaps = std::any_of(
+                entry.links.begin(), entry.links.end(), [&link](const Link& other) {
+                    return link.begin < other.begin + other.length &&
+                           other.begin < link.begin + link.length;
+                });
+            if (!overlaps) {
+                entry.links.push_back(std::move(link));
+            }
+        }
+    }
     for (const Link& link : entry.links) {
         const int start =
             static_cast<int>(QString::fromStdString(text.toStdString().substr(0, link.begin)).size());
         const int length = static_cast<int>(
             QString::fromStdString(text.toStdString().substr(link.begin, link.length)).size());
         QTextCharFormat format;
-        format.setForeground(theme_.link);
-        format.setFontUnderline(true);
+        if (link.kind == LinkKind::Nick) {
+            // In their own colour where there is a nick palette, and not
+            // underlined: a person is not an address.
+            const QString nick = QString::fromStdString(link.target);
+            format.setForeground(theme_.nickPalette.isEmpty() ? theme_.otherNick
+                                                              : theme_.nickColor(nick));
+        } else {
+            format.setForeground(theme_.link);
+            format.setFontUnderline(true);
+        }
         addFormat(start, length, format);
     }
 
@@ -561,7 +609,7 @@ void ChatView::mousePressEvent(QMouseEvent* event) {
     const Link* link = nullptr;
     const Cursor cursor = cursorAt(event->pos(), &link);
 
-    if (link != nullptr) {
+    if (link != nullptr && link->kind != LinkKind::Nick) {
         emit linkActivated(QString::fromStdString(link->target));
         return;
     }
@@ -587,7 +635,9 @@ void ChatView::mouseMoveEvent(QMouseEvent* event) {
     // position itself is only wanted while dragging a selection.
     const Link* link = nullptr;
     static_cast<void>(cursorAt(event->pos(), &link));
-    const QString target = link != nullptr ? QString::fromStdString(link->target) : QString();
+    const QString target = link != nullptr && link->kind != LinkKind::Nick
+                               ? QString::fromStdString(link->target)
+                               : QString();
     // A nick is clickable, so it wears the hand a link does.
     const bool clickable = link != nullptr || !nickAt(event->pos()).isEmpty();
     viewport()->setCursor(clickable ? Qt::PointingHandCursor : Qt::IBeamCursor);
@@ -701,8 +751,15 @@ QString ChatView::nickAt(const QPoint& point) const {
         return {};
     }
     const Entry& entry = entries_[static_cast<std::size_t>(cursor.line)];
-    if (entry.line.source.isEmpty() || cursor.offset >= entry.bodyOffset) {
+    if (entry.line.source.isEmpty()) {
         return {};
+    }
+    if (cursor.offset >= entry.bodyOffset) {
+        const Link* link = nullptr;
+        static_cast<void>(cursorAt(point, &link));
+        return link != nullptr && link->kind == LinkKind::Nick
+                   ? QString::fromStdString(link->target)
+                   : QString();
     }
     // The source sits at the end of the run before the body — after the
     // timestamp and any prefix character. Anything in that run and not in the

@@ -151,8 +151,16 @@ private:
     [[nodiscard]] ChatWindow* statusWindow();
     [[nodiscard]] ChatWindow* findWindow(ServerConnection* server, const QString& target) const;
     [[nodiscard]] ChatWindow* findWindow(const QString& target) const;
-    ChatWindow* openWindow(ServerConnection* server, const QString& target, WindowKind kind);
+    /// Opens `target`'s window, or returns the one already open. `background`
+    /// leaves the window in front where it is — a stranger's private message
+    /// should not take the edit box away mid-sentence.
+    ChatWindow* openWindow(ServerConnection* server, const QString& target, WindowKind kind,
+                           bool background = false);
     ChatWindow* openWindow(const QString& target, WindowKind kind);
+    /// Where a line for `server` that belongs to no window of its own goes
+    /// when it is to be seen: the window in front if it is this network's,
+    /// otherwise the network's status window.
+    [[nodiscard]] QString frontTarget(ServerConnection* server) const;
     /// Sends the channels a restored session asked for — once it is clear
     /// which network this connection actually reached.
     void flushPendingJoins(ServerConnection* server);
@@ -247,6 +255,7 @@ private:
     void cmdWhois(const QString& target, const QString& rest);
     void cmdWhowas(const QString& target, const QString& rest);
     void cmdCtcp(const QString& target, const QString& rest);
+    void cmdBinary(const QString& target, const QString& rest);
     void cmdPing(const QString& target, const QString& rest);
     void cmdQuery(const QString& target, const QString& rest);
     void cmdClear(const QString& target, const QString& rest);
@@ -411,9 +420,9 @@ private:
     void refreshUsers(ServerConnection* server, const QString& channel);
     void refreshUsers(const QString& channel);
 
-    /// Raises a desktop notification (and, if enabled, a beep) for a mention or
-    /// a private message. A no-op when notifications are switched off or the
-    /// system has no tray to show them in.
+    /// Beeps and raises a desktop notification for a mention or a private
+    /// message, each as its own switch allows, and neither while notifications
+    /// as a whole are off. The popup needs a system tray to show in.
     void notify(const QString& title, const QString& body);
 
     /// Appends one line to `target`'s log file for `server`, when logging is

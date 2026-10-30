@@ -83,6 +83,10 @@ public:
     /// Drops it back to None — the window has been looked at.
     void clearActivity();
 
+    /// Counts one more line said here and not yet read; cleared with the mark.
+    void noteUnreadLine();
+    [[nodiscard]] int unreadLines() const noexcept { return unreadLines_; }
+
     void focusInput();
 
     /// Drops `text` into the edit box at the caret, spaced off whatever is
@@ -130,6 +134,7 @@ private:
     QSplitter* splitter_ = nullptr;
 
     Activity activity_ = Activity::None;
+    int unreadLines_ = 0;
     PanelOpacity panelOpacity_;  ///< 100 = solid; carried across theme changes.
 };
 

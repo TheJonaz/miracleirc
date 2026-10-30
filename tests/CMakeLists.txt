@@ -1,5 +1,6 @@
 add_executable(miracle_tests
     testing.cpp
+    test_binary.cpp
     test_casemap.cpp
     test_eventbus.cpp
     test_format.cpp

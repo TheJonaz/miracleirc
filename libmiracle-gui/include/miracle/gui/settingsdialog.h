@@ -82,6 +82,8 @@ private:
     [[nodiscard]] QWidget* buildIgnorePage();
     void showIgnoreMasks();
     [[nodiscard]] QWidget* buildHighlightPage();
+    /// Where CTCP, notices and new queries land, and the binary translator.
+    [[nodiscard]] QWidget* buildMessagesPage();
     void showHighlightWords();
     [[nodiscard]] QWidget* buildThemesPage(const QString& currentTheme,
                                            const Theme& themeColors);

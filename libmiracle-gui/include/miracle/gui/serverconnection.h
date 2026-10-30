@@ -55,6 +55,8 @@ public:
     /// knows to stay down. `reconnectAttempts` grows the backoff and resets
     /// once the network registers again.
     bool userQuit = false;
+    /// An IRC operator on this network, until a -o or the connection ends.
+    bool oper = false;
     int reconnectAttempts = 0;
 
     /// The network this connection is expected to reach, as it called itself

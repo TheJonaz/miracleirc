@@ -89,6 +89,14 @@ public:
 
     void focusInput();
 
+    /// Whether we are an IRC operator on this window's network, which adds
+    /// the operator section to its nick menus.
+    void setOper(bool oper);
+
+    /// Replaces what is in the edit box with `text`, caret at the end, for
+    /// a command the user is to finish.
+    void draftInput(const QString& text);
+
     /// Drops `text` into the edit box at the caret, spaced off whatever is
     /// already there, and puts the focus back. What an upload does with the
     /// link it got.
@@ -128,6 +136,7 @@ private:
     QString topic_;  ///< The full topic, unelided, to seed the editor with.
     Theme theme_;    ///< Kept for the frame, which is painted rather than styled.
     bool frontmost_ = false;
+    bool oper_ = false;
     ChatView* chatView_ = nullptr;
     NickListView* nickList_ = nullptr;
     InputBox* input_ = nullptr;

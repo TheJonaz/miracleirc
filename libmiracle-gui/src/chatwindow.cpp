@@ -84,6 +84,7 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
                 [this](const QString& name, const QString& rest) {
                     emit nickCommand(target_, name, rest);
                 });
+        connect(nickList_, &NickListView::draftRequested, this, &ChatWindow::draftInput);
     } else {
         layout->addWidget(chatView_, 1);
     }
@@ -113,7 +114,10 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
                     [this](const QString& who) { emit whoisRequested(who); },
                     [this](const QString& name, const QString& rest) {
                         emit nickCommand(target_, name, rest);
-                    });
+                    },
+                    oper_ ? std::function<void(const QString&)>(
+                                [this](const QString& text) { draftInput(text); })
+                          : std::function<void(const QString&)>());
                 menu.exec(where);
             });
     connect(chatView_, &ChatView::linkActivated, this, &ChatWindow::linkActivated);
@@ -286,6 +290,19 @@ void ChatWindow::insertIntoInput(const QString& text) {
 }
 
 void ChatWindow::focusInput() {
+    input_->setFocus();
+}
+
+void ChatWindow::setOper(bool oper) {
+    oper_ = oper;
+    if (nickList_ != nullptr) {
+        nickList_->setOper(oper);
+    }
+}
+
+void ChatWindow::draftInput(const QString& text) {
+    input_->setText(text);
+    input_->setCursorPosition(static_cast<int>(text.size()));
     input_->setFocus();
 }
 

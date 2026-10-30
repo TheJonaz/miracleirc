@@ -139,7 +139,8 @@ QString NickListView::nickAt(const QPoint& point) const {
 void populateNickMenu(QMenu& menu, const QString& nick, const QString& mask,
                       const std::function<void(const QString&)>& query,
                       const std::function<void(const QString&)>& whois,
-                      const std::function<void(const QString&, const QString&)>& command) {
+                      const std::function<void(const QString&, const QString&)>& command,
+                      const std::function<void(const QString&)>& draft) {
     menu.addAction(nick)->setEnabled(false);
     menu.addSeparator();
 
@@ -180,6 +181,23 @@ void populateNickMenu(QMenu& menu, const QString& nick, const QString& mask,
     action(&menu, NickListView::tr("&Ban"), QStringLiteral("ban"), nick);
     action(&menu, NickListView::tr("Kick and ban"), QStringLiteral("kickban"), nick);
     action(&menu, NickListView::tr("&Ignore"), QStringLiteral("ignore"), nick);
+
+    if (draft) {
+        // A server ban is on user@host; *!*@host is the channel ban's shape.
+        // Without a host, the nick: ratbox and Unreal both look it up.
+        const QString ban = mask.startsWith(QStringLiteral("*!*@")) ? mask.mid(2) : nick;
+        QMenu* oper = menu.addMenu(NickListView::tr("O&per"));
+        const auto drafted = [&menu, &draft](QMenu* into, const QString& label,
+                                             const QString& text) {
+            QObject::connect(into->addAction(label), &QAction::triggered, &menu,
+                             [draft, text]() { draft(text); });
+        };
+        drafted(oper, NickListView::tr("&Kill..."), QStringLiteral("/kill %1 ").arg(nick));
+        drafted(oper, NickListView::tr("K-line %1...").arg(ban),
+                QStringLiteral("/kline %1 ").arg(ban));
+        drafted(oper, NickListView::tr("G-line %1...").arg(ban),
+                QStringLiteral("/gline %1 ").arg(ban));
+    }
 }
 
 void NickListView::contextMenuEvent(QContextMenuEvent* event) {
@@ -192,7 +210,10 @@ void NickListView::contextMenuEvent(QContextMenuEvent* event) {
     populateNickMenu(
         menu, nick, maskFor(nick), [this](const QString& who) { emit queryRequested(who); },
         [this](const QString& who) { emit whoisRequested(who); },
-        [this](const QString& name, const QString& rest) { emit commandRequested(name, rest); });
+        [this](const QString& name, const QString& rest) { emit commandRequested(name, rest); },
+        oper_ ? std::function<void(const QString&)>(
+                    [this](const QString& text) { emit draftRequested(text); })
+              : std::function<void(const QString&)>());
     menu.exec(event->globalPos());
 }
 

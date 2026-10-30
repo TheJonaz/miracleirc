@@ -1238,6 +1238,7 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
 
     auto* window = new ChatWindow(kind, target, this);
     window->setServer(server);
+    window->setOper(server->oper);
     window->setTheme(theme_);
     window->setPanelOpacity(panelOpacity_);  // match the window to the current setting
     window->chatView()->setChannelTypes(
@@ -1833,6 +1834,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 refreshTree();
 
             } else if constexpr (std::is_same_v<T, Disconnected>) {
+                setOper(server, false);
                 appendTo(server, kStatusKey, LineKind::Error, QString(),
                      tr("Disconnected: %1").arg(qs(e.reason)));
                 updateStatusBar();
@@ -2040,6 +2042,19 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                                          .arg(qs(e.who.nick), qs(e.topic)));
 
             } else if constexpr (std::is_same_v<T, ModesChanged>) {
+                // Our own user modes: +o (or +O, a local operator on some
+                // servers) is what being opered looks like from here.
+                if (iequals(e.target, server->session().network().myNick(),
+                            server->session().network().caseMapping())) {
+                    bool adding = true;
+                    for (const char c : e.modes) {
+                        if (c == '+' || c == '-') {
+                            adding = c == '+';
+                        } else if (c == 'o' || c == 'O') {
+                            setOper(server, adding);
+                        }
+                    }
+                }
                 QString args;
                 for (const std::string& arg : e.args) {
                     args += QLatin1Char(' ') + qs(arg);
@@ -2054,6 +2069,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Numeric>) {
+                if (e.code == 381) {  // RPL_YOUREOPER
+                    setOper(server, true);
+                }
                 if (e.code == 5) {
                     // ISUPPORT: the network's own name arrives here, which is
                     // what the restored joins were waiting to be checked
@@ -2260,10 +2278,234 @@ void MainWindow::runCommand(const QString& target, const QString& name, const QS
             }
         }
     }
+    if (runOperCommand(target, name, rest)) {
+        return;
+    }
     if (runAlias(target, name, rest, 0)) {
         return;
     }
     appendTo(target, LineKind::Error, QString(), tr("Unknown command: /%1").arg(name));
+}
+
+const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
+    // Tried after the client's own table, so where a name is taken there —
+    // /connect dials, /close closes a window — the server's command goes by
+    // another: /sconnect, /closeunreg.
+    // The commands an IRC operator has on ratbox and its heirs (charybdis,
+    // solanum), UnrealIRCd and InspIRCd. Which of them a server knows, and
+    // who may use them, is the server's business: one it lacks answers
+    // 421, one you may not use answers 481, and both land in the status
+    // window like any other reply.
+    using F = OperForm;
+    static const std::vector<OperSpec> table = {
+        {"oper", "OPER", "/oper <name> <password>", "become an IRC operator", F::Oper, 2,
+         nullptr},
+        {"kill", "KILL", "/kill <nick> [reason]", "disconnect someone from the network",
+         F::Trailing, 1, "Killed"},
+
+        {"kline", "KLINE", "/kline [time] <user@host> [time] [ON server] <reason>",
+         "ban a mask from this server", F::Line, 1, nullptr},
+        {"unkline", "UNKLINE", "/unkline <user@host> [ON server]", "lift a K-line", F::Pass,
+         1, nullptr},
+        {"gline", "GLINE", "/gline <user@host> [time] <reason>",
+         "ban a mask from the whole network", F::Line, 1, nullptr},
+        {"ungline", "UNGLINE", "/ungline <user@host>", "lift a G-line", F::Pass, 1, nullptr},
+        {"dline", "DLINE", "/dline [time] <ip[/cidr]> [ON server] <reason>",
+         "refuse connections from an address", F::Line, 1, nullptr},
+        {"undline", "UNDLINE", "/undline <ip> [ON server]", "lift a D-line", F::Pass, 1,
+         nullptr},
+        {"zline", "ZLINE", "/zline <*@ip> [time] <reason>",
+         "refuse an address before it registers", F::Line, 1, nullptr},
+        {"gzline", "GZLINE", "/gzline <*@ip> [time] <reason>", "a Z-line for the network",
+         F::Line, 1, nullptr},
+        {"xline", "XLINE", "/xline [time] <realname> [ON server] <reason>",
+         "ban by real name", F::Line, 1, nullptr},
+        {"unxline", "UNXLINE", "/unxline <realname> [ON server]", "lift an X-line", F::Pass,
+         1, nullptr},
+        {"resv", "RESV", "/resv [time] <#channel|nick> [ON server] <reason>",
+         "reserve a channel or nick", F::Line, 1, nullptr},
+        {"unresv", "UNRESV", "/unresv <#channel|nick> [ON server]", "lift a reservation",
+         F::Pass, 1, nullptr},
+        {"shun", "SHUN", "/shun <user@host> [time] <reason>",
+         "keep someone connected but unable to act", F::Line, 1, nullptr},
+        {"eline", "ELINE", "/eline <user@host> [types] [time] [reason]",
+         "exempt a mask from bans, as the server spells it", F::Pass, 1, nullptr},
+        {"testline", "TESTLINE", "/testline <[nick!]user@host|ip>",
+         "show which ban or auth block a mask meets", F::Pass, 1, nullptr},
+        {"testmask", "TESTMASK", "/testmask <[nick!]user@host> [:realname]",
+         "count the users a mask matches", F::Pass, 1, nullptr},
+
+        {"wallops", "WALLOPS", "/wallops <text>", "message everyone with +w", F::Trailing,
+         0, nullptr},
+        {"operwall", "OPERWALL", "/operwall <text>", "message the other operators",
+         F::Trailing, 0, nullptr},
+        {"globops", "GLOBOPS", "/globops <text>", "message the operators network-wide",
+         F::Trailing, 0, nullptr},
+        {"locops", "LOCOPS", "/locops <text>", "message this server's operators",
+         F::Trailing, 0, nullptr},
+
+        {"sajoin", "SAJOIN", "/sajoin <nick> <#channel>", "put someone in a channel",
+         F::Pass, 2, nullptr},
+        {"sapart", "SAPART", "/sapart <nick> <#channel> [reason]",
+         "take someone out of a channel", F::Trailing, 2, nullptr},
+        {"sanick", "SANICK", "/sanick <nick> <newnick>", "change someone's nick", F::Pass, 2,
+         nullptr},
+        {"samode", "SAMODE", "/samode <#channel> <modes> [args]",
+         "set modes without holding op", F::Pass, 2, nullptr},
+        {"saquit", "SAQUIT", "/saquit <nick> <reason>", "make someone quit", F::Trailing, 1,
+         nullptr},
+        {"chghost", "CHGHOST", "/chghost <nick> <host>", "change someone's host", F::Pass, 2,
+         nullptr},
+        {"chgident", "CHGIDENT", "/chgident <nick> <ident>", "change someone's ident",
+         F::Pass, 2, nullptr},
+        {"chgname", "CHGNAME", "/chgname <nick> <realname>", "change someone's real name",
+         F::Trailing, 1, nullptr},
+
+        {"stats", "STATS", "/stats <letter> [server]", "ask a server for its tables",
+         F::Pass, 1, nullptr},
+        {"trace", "TRACE", "/trace [server|nick]", "follow the path to a server or user",
+         F::Pass, 0, nullptr},
+        {"etrace", "ETRACE", "/etrace [-full|-v4|-v6|nick]",
+         "list local users with their addresses", F::Pass, 0, nullptr},
+        {"rehash", "REHASH", "/rehash [option]", "make the server reread its config",
+         F::Pass, 0, nullptr},
+        {"sconnect", "CONNECT", "/sconnect <server> [port] [remote]",
+         "link a server (CONNECT; /connect dials one)", F::Pass, 1, nullptr},
+        {"squit", "SQUIT", "/squit <server> [reason]", "unlink a server", F::Trailing, 1,
+         nullptr},
+        {"set", "SET", "/set <option> <value>", "change a server setting at runtime",
+         F::Pass, 1, nullptr},
+        {"closeunreg", "CLOSE", "/closeunreg", "drop connections still registering (CLOSE)",
+         F::Pass, 0, nullptr},
+        {"die", "DIE", "/die [server.name]", "shut the server down", F::Confirm, 0, nullptr},
+        {"restart", "RESTART", "/restart [server.name]", "restart the server", F::Confirm, 0,
+         nullptr},
+    };
+    return table;
+}
+
+bool MainWindow::runOperCommand(const QString& target, const QString& name,
+                                const QString& rest) {
+    const auto found = std::find_if(operTable().begin(), operTable().end(),
+                                    [&name](const OperSpec& spec) {
+                                        return QString::fromLatin1(spec.names)
+                                            .split(QLatin1Char(' '), Qt::SkipEmptyParts)
+                                            .contains(name);
+                                    });
+    if (found == operTable().end()) {
+        return false;
+    }
+    const OperSpec& spec = *found;
+    const std::string verb = spec.verb;
+    const QString where = target.isEmpty() ? kStatusKey : target;
+
+    // Words before the trailing part, then the trailing part itself.
+    std::vector<std::string> params;
+    QString trailing;
+    QString remaining = rest.trimmed();
+    const auto take = [&remaining]() {
+        const auto [head, tail] = firstWord(remaining);
+        remaining = tail;
+        return head;
+    };
+
+    switch (spec.form) {
+        case OperForm::Pass:
+        case OperForm::Confirm:
+        case OperForm::Oper:
+            while (!remaining.isEmpty()) {
+                if (remaining.startsWith(QLatin1Char(':'))) {
+                    trailing = remaining.mid(1);  // typed as a trailing part
+                    break;
+                }
+                params.push_back(take().toStdString());
+            }
+            break;
+        case OperForm::Trailing:
+            for (int i = 0; i < spec.lead && !remaining.isEmpty(); ++i) {
+                params.push_back(take().toStdString());
+            }
+            trailing = remaining.startsWith(QLatin1Char(':')) ? remaining.mid(1) : remaining;
+            break;
+        case OperForm::Line: {
+            // A duration is digits, with or without units: 60, 0, 1d, 2h30m.
+            static const QRegularExpression duration(
+                QStringLiteral("^\\d+([smhdwy]\\d*)*$"),
+                QRegularExpression::CaseInsensitiveOption);
+            const auto nextIs = [&remaining](const QRegularExpression& re) {
+                return re.match(firstWord(remaining).first).hasMatch();
+            };
+            bool timed = false;
+            if (nextIs(duration) && !firstWord(remaining).second.isEmpty()) {
+                params.push_back(take().toStdString());  // ratbox: time first
+                timed = true;
+            }
+            if (!remaining.isEmpty()) {
+                params.push_back(take().toStdString());  // the mask
+            }
+            if (!timed && !remaining.isEmpty() && nextIs(duration)) {
+                params.push_back(take().toStdString());  // Unreal: time after
+            }
+            if (firstWord(remaining).first.compare(QLatin1String("ON"), Qt::CaseInsensitive) ==
+                    0 &&
+                !firstWord(remaining).second.isEmpty()) {
+                params.push_back(take().toStdString());
+                params.push_back(take().toStdString());
+            }
+            trailing = remaining.startsWith(QLatin1Char(':')) ? remaining.mid(1) : remaining;
+            break;
+        }
+    }
+
+    const bool needsText =
+        spec.form == OperForm::Trailing && spec.lead == 0 && spec.fallback == nullptr;
+    if (static_cast<int>(params.size()) < spec.lead || (needsText && trailing.isEmpty())) {
+        usageError(target, name);
+        return true;
+    }
+    if (trailing.isEmpty() && spec.fallback != nullptr) {
+        trailing = QString::fromLatin1(spec.fallback);
+    }
+
+    if (spec.form == OperForm::Confirm) {
+        const QString server = params.empty() ? tr("the server you are on")
+                                              : qs(params.front());
+        const auto answer = QMessageBox::question(
+            this, tr("/%1").arg(name),
+            tr("Send %1 to %2? Everyone on it will be disconnected.")
+                .arg(qs(verb), server),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            return true;
+        }
+    }
+
+    // What went out, so a ban whose words were taken apart can be checked —
+    // except a password, which is not put on the screen or in a log.
+    QString shown = qs(verb);
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        const bool secret = spec.form == OperForm::Oper && i == 1;
+        shown += QLatin1Char(' ') + (secret ? QStringLiteral("********") : qs(params[i]));
+    }
+    if (!trailing.isEmpty()) {
+        params.push_back(trailing.toStdString());
+        shown += QStringLiteral(" :") + trailing;
+    }
+    active_->session().sendCommand(verb, std::move(params), !trailing.isEmpty());
+    appendTo(where, LineKind::Server, QString(), tr("[oper] %1").arg(shown), QString(), false);
+    return true;
+}
+
+void MainWindow::setOper(ServerConnection* server, bool oper) {
+    if (server->oper == oper) {
+        return;
+    }
+    server->oper = oper;
+    for (ChatWindow* window : windows_) {
+        if (window->server() == server) {
+            window->setOper(oper);
+        }
+    }
 }
 
 void MainWindow::usageError(const QString& target, const QString& name) {
@@ -2273,6 +2515,13 @@ void MainWindow::usageError(const QString& target, const QString& name) {
         const QStringList aliases =
             QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts);
         if (aliases.contains(name)) {
+            appendTo(target, LineKind::Error, QString(),
+                     tr("Usage: %1").arg(QString::fromLatin1(spec.usage)));
+            return;
+        }
+    }
+    for (const OperSpec& spec : operTable()) {
+        if (QString::fromLatin1(spec.names).split(QLatin1Char(' ')).contains(name)) {
             appendTo(target, LineKind::Error, QString(),
                      tr("Usage: %1").arg(QString::fromLatin1(spec.usage)));
             return;
@@ -3059,7 +3308,8 @@ void MainWindow::runScript(const QString& target, const QString& body, const QSt
                 }
             }
         }
-        if (!builtin && !runAlias(target, cmdName, cmdRest, depth)) {
+        if (!builtin && !runOperCommand(target, cmdName, cmdRest) &&
+            !runAlias(target, cmdName, cmdRest, depth)) {
             appendTo(target, LineKind::Error, QString(),
                      tr("Unknown command: /%1").arg(cmdName));
         }
@@ -3580,6 +3830,19 @@ void MainWindow::showHelp(const QString& target) {
     }
     appendTo(target, LineKind::Server, QString(),
              tr("//text                     send a line that starts with a slash"));
+
+    appendTo(target, LineKind::Server, QString(),
+             tr("Operator commands (what a server offers varies; it says so if not):"));
+    std::size_t operWidth = 0;
+    for (const OperSpec& spec : operTable()) {
+        operWidth = std::max(operWidth, std::strlen(spec.usage));
+    }
+    for (const OperSpec& spec : operTable()) {
+        appendTo(target, LineKind::Server, QString(),
+                 QStringLiteral("%1  %2")
+                     .arg(QString::fromLatin1(spec.usage), -static_cast<int>(operWidth))
+                     .arg(QString::fromLatin1(spec.summary)));
+    }
 }
 
 // --- chrome ---------------------------------------------------------------

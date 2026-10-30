@@ -15,6 +15,20 @@ Working towards 0.8.0.
 
 ### Added
 
+- **Operator commands**: `/oper`, `/kill`, the bans — `/kline`, `/gline`,
+  `/dline`, `/zline`, `/gzline`, `/xline`, `/resv`, `/shun` and their
+  `/un…` — the walls (`/wallops`, `/operwall`, `/globops`, `/locops`), the
+  `/sa…` and `/chg…` family, `/stats`, `/trace`, `/etrace`, `/testline`,
+  `/testmask`, `/rehash`, `/squit`, `/set`, and `/die` and `/restart`,
+  which ask first. Server CONNECT and CLOSE are `/sconnect` and
+  `/closeunreg`, since `/connect` and `/close` were taken. Arguments go in
+  the order you type them — ratbox, charybdis and solanum put a ban's
+  duration first, Unreal and InspIRCd after the mask, and both work — and
+  a reason of several words arrives whole. What went out is echoed, with an
+  `/oper` password starred out. Listed under `/help`.
+- **An Oper section on a nick's menu** once the server says you are one:
+  Kill, K-line and G-line on their host, put in the edit box for a reason
+  and a duration rather than sent from one click.
 - **A binary translator.** A line written in ones and zeros —
   `01101000 01101001` — is shown with what it says after it, `(hi)`, in
   grey. `/binary <text>` sends your own that way, over several lines when

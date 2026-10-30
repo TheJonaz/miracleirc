@@ -211,6 +211,40 @@ private:
 
     [[nodiscard]] static const std::vector<CommandSpec>& commandTable();
 
+    /// How an operator command's words become a protocol line. The servers
+    /// disagree about argument order — ratbox and its heirs put a ban's
+    /// duration first, Unreal and InspIRCd after the mask — so nothing is
+    /// reordered; what matters is that a reason with spaces in it arrives
+    /// as one trailing parameter rather than as its first word.
+    enum class OperForm {
+        Pass,      ///< The words as typed.
+        Trailing,  ///< `lead` words, then the rest as one trailing parameter.
+        Line,      ///< A ban: [duration] mask [duration] [ON server] reason.
+        Confirm,   ///< As typed, after asking — it takes a server down.
+        Oper,      ///< OPER name password, echoed without the password.
+    };
+
+    /// One row of the operator table: a command the server, not the client,
+    /// carries out, so there is nothing to do but send it the right shape.
+    struct OperSpec {
+        const char* names;     ///< Space-separated aliases.
+        const char* verb;      ///< The protocol command.
+        const char* usage;
+        const char* summary;
+        OperForm form;
+        int lead;              ///< Words before the trailing part, and the minimum.
+        const char* fallback;  ///< Trailing text when none is given, or null.
+    };
+
+    [[nodiscard]] static const std::vector<OperSpec>& operTable();
+
+    /// Runs `name` from the operator table. False if it is not there.
+    bool runOperCommand(const QString& target, const QString& name, const QString& rest);
+
+    /// Whether this network has made us an IRC operator — 381, or +o on our
+    /// own nick — which puts the operator section on the nick menus.
+    void setOper(ServerConnection* server, bool oper);
+
     /// Complains with the command's own usage line. Every handler that can be
     /// called wrongly goes through here, so the wording cannot drift either.
     void usageError(const QString& target, const QString& name);

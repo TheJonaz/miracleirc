@@ -1323,11 +1323,19 @@ ChatWindow* MainWindow::openWindow(const QString& target, WindowKind kind) {
     return openWindow(active_, target, kind);
 }
 
-QString MainWindow::frontTarget(ServerConnection* server) const {
+void MainWindow::appendInFront(ServerConnection* server, LineKind kind, const QString& source,
+                               const QString& text) {
     const QMdiSubWindow* current = mdi_->currentSubWindow();
     const auto* front =
         current != nullptr ? qobject_cast<const ChatWindow*>(current->widget()) : nullptr;
-    return front != nullptr && front->server() == server ? front->target() : kStatusKey;
+    if (front == nullptr || front->server() == nullptr) {
+        appendTo(server, kStatusKey, kind, source, text);
+    } else if (front->server() == server) {
+        appendTo(server, front->target(), kind, source, text);
+    } else {
+        appendTo(front->server(), front->target(), kind, source,
+                 QStringLiteral("\x03" "14[%1]\x0f ").arg(server->displayName) + text);
+    }
 }
 
 bool MainWindow::ownsServer(const ServerConnection* server) const {
@@ -1897,14 +1905,14 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 // A channel notice in its channel. One to you from a person
                 // in the window in front, where it will be read, unless that
                 // is switched off; the server's own stay in the status window.
-                QString target = kStatusKey;
                 if (server->session().network().isChannel(e.target)) {
-                    target = qs(e.target);
+                    appendTo(server, qs(e.target), LineKind::Notice, qs(e.from.nick), qs(e.text));
                 } else if (!e.from.isServer() &&
                            QSettings().value(QStringLiteral("routing/noticesInFront"), true).toBool()) {
-                    target = frontTarget(server);
+                    appendInFront(server, LineKind::Notice, qs(e.from.nick), qs(e.text));
+                } else {
+                    appendTo(server, kStatusKey, LineKind::Notice, qs(e.from.nick), qs(e.text));
                 }
-                appendTo(server, target, LineKind::Notice, qs(e.from.nick), qs(e.text));
 
             } else if constexpr (std::is_same_v<T, CtcpRequest>) {
                 if (isIgnored(e.from)) {
@@ -1922,17 +1930,19 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 // the record that it happened. In the window in front, so a
                 // VERSION is seen; or, with that off, a channel CTCP in the
                 // channel and a private one in the status window.
-                const bool inFront =
-                    QSettings().value(QStringLiteral("routing/ctcpInFront"), true).toBool();
-                const QString where =
-                    inFront ? frontTarget(server)
-                    : server->session().network().isChannel(e.target) ? qs(e.target)
-                                                                       : kStatusKey;
                 const QString args = qs(e.args);
-                appendTo(server, where, LineKind::Server, QString(),
-                         tr("[ctcp] %1 requested %2%3")
-                             .arg(qs(e.from.nick), qs(e.command),
-                                  args.isEmpty() ? QString() : QLatin1Char(' ') + args));
+                const QString line =
+                    tr("[ctcp] %1 requested %2%3")
+                        .arg(qs(e.from.nick), qs(e.command),
+                             args.isEmpty() ? QString() : QLatin1Char(' ') + args);
+                if (QSettings().value(QStringLiteral("routing/ctcpInFront"), true).toBool()) {
+                    appendInFront(server, LineKind::Server, QString(), line);
+                } else {
+                    appendTo(server,
+                             server->session().network().isChannel(e.target) ? qs(e.target)
+                                                                              : kStatusKey,
+                             LineKind::Server, QString(), line);
+                }
 
             } else if constexpr (std::is_same_v<T, CtcpReply>) {
                 if (isIgnored(e.from)) {
@@ -1941,15 +1951,16 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 // The reply to a request we sent — in the window in front, or
                 // with that off where a query with that person is open,
                 // otherwise in the status window.
-                const bool inFront =
-                    QSettings().value(QStringLiteral("routing/ctcpInFront"), true).toBool();
-                const QString where =
-                    inFront ? frontTarget(server)
-                    : findWindow(server, qs(e.from.nick)) != nullptr ? qs(e.from.nick)
-                                                                      : kStatusKey;
-                appendTo(server, where, LineKind::Server, QString(),
-                         tr("[ctcp] %1 replied: %2 %3")
-                             .arg(qs(e.from.nick), qs(e.command), qs(e.args)));
+                const QString line = tr("[ctcp] %1 replied: %2 %3")
+                                         .arg(qs(e.from.nick), qs(e.command), qs(e.args));
+                if (QSettings().value(QStringLiteral("routing/ctcpInFront"), true).toBool()) {
+                    appendInFront(server, LineKind::Server, QString(), line);
+                } else {
+                    appendTo(server,
+                             findWindow(server, qs(e.from.nick)) != nullptr ? qs(e.from.nick)
+                                                                             : kStatusKey,
+                             LineKind::Server, QString(), line);
+                }
 
             } else if constexpr (std::is_same_v<T, Joined>) {
                 if (e.self) {

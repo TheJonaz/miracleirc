@@ -157,10 +157,13 @@ private:
     ChatWindow* openWindow(ServerConnection* server, const QString& target, WindowKind kind,
                            bool background = false);
     ChatWindow* openWindow(const QString& target, WindowKind kind);
-    /// Where a line for `server` that belongs to no window of its own goes
-    /// when it is to be seen: the window in front if it is this network's,
-    /// otherwise the network's status window.
-    [[nodiscard]] QString frontTarget(ServerConnection* server) const;
+    /// Puts a line from `server` that belongs to no window of its own in the
+    /// window in front, where it will be seen. That window may be on another
+    /// network — someone sat in an EFnet channel still wants the IRCnet
+    /// notice — and then the line says which network it came from. With no
+    /// window in front it goes to the network's status window.
+    void appendInFront(ServerConnection* server, LineKind kind, const QString& source,
+                       const QString& text);
     /// Sends the channels a restored session asked for — once it is clear
     /// which network this connection actually reached.
     void flushPendingJoins(ServerConnection* server);

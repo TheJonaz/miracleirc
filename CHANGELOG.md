@@ -266,6 +266,11 @@ Working towards 0.9.0.
 
 ### Fixed
 
+- **A notice or CTCP from another network ended up in its status window
+  even with "show in the window in front" switched on.** The window in front
+  only counted if it belonged to the same network, and with several networks
+  open it usually does not. The line now goes to the window in front whatever
+  its network, marked with the network it came from — `[IRCnet]`.
 - **Leaving a channel sometimes did nothing.** The window waited for the
   server to confirm the part, and a bouncer answers a part for a channel it
   is not in itself — one it could not join, or on a network it is not

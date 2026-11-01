@@ -669,8 +669,57 @@ QWidget* SettingsDialog::buildAutoPage() {
     groupLayout->addLayout(form);
     groupLayout->addLayout(buttons);
 
+    // Op on request, for IRC operators. Whether the asker really is one is
+    // the server's to say, in a WHOIS, not anything they can type.
+    QSettings settings;
+    auto* operitGroup = new QGroupBox(tr("Op an IRC operator who asks"), page);
+    auto* operitBlurb = new QLabel(
+        tr("When someone says the word below in one of these channels, and you hold "
+           "op there, a WHOIS asks the server whether they are an IRC operator; if "
+           "they are, they are given op. Channels are separated by spaces or commas; "
+           "<tt>*</tt> and <tt>?</tt> work."),
+        operitGroup);
+    operitBlurb->setWordWrap(true);
+    operitBlurb->setTextFormat(Qt::RichText);
+
+    auto* operitOn = new QCheckBox(tr("Op an IRC operator who asks for it"), operitGroup);
+    operitOn->setChecked(settings.value(QStringLiteral("operit/enabled"), false).toBool());
+    auto* operitWord = new QLineEdit(
+        settings.value(QStringLiteral("operit/word"), QStringLiteral("operit")).toString(),
+        operitGroup);
+    operitWord->setPlaceholderText(QStringLiteral("operit"));
+    auto* operitChannels = new QLineEdit(
+        settings.value(QStringLiteral("operit/channels")).toString(), operitGroup);
+    operitChannels->setPlaceholderText(tr("#channel #other"));
+
+    const auto showOperitState = [operitOn, operitWord, operitChannels]() {
+        operitWord->setEnabled(operitOn->isChecked());
+        operitChannels->setEnabled(operitOn->isChecked());
+    };
+    showOperitState();
+    connect(operitOn, &QCheckBox::toggled, this, [showOperitState](bool on) {
+        QSettings().setValue(QStringLiteral("operit/enabled"), on);
+        showOperitState();
+    });
+    connect(operitWord, &QLineEdit::textChanged, this, [](const QString& text) {
+        QSettings().setValue(QStringLiteral("operit/word"), text.trimmed());
+    });
+    connect(operitChannels, &QLineEdit::textChanged, this, [](const QString& text) {
+        QSettings().setValue(QStringLiteral("operit/channels"), text.trimmed());
+    });
+
+    auto* operitForm = new QFormLayout;
+    operitForm->addRow(tr("Word"), operitWord);
+    operitForm->addRow(tr("In channels"), operitChannels);
+
+    auto* operitLayout = new QVBoxLayout(operitGroup);
+    operitLayout->addWidget(operitBlurb);
+    operitLayout->addWidget(operitOn);
+    operitLayout->addLayout(operitForm);
+
     auto* layout = new QVBoxLayout(page);
-    layout->addWidget(group);
+    layout->addWidget(group, 1);
+    layout->addWidget(operitGroup);
     return page;
 }
 

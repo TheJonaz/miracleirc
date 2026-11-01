@@ -15,6 +15,12 @@ Working towards 0.9.0.
 
 ### Added
 
+- **Op for an IRC operator who asks.** Under IRC → Auto op/voice: name a
+  word (`operit` by default) and the channels it works in, and when someone
+  says it there while you hold op, a quiet WHOIS asks the server whether they
+  are an IRC operator (numeric 313). If they are, they get +o; if not, a line
+  in the channel says so. The WHOIS itself is not shown, unless you asked for
+  one about the same person.
 - **Operator commands**: `/oper`, `/kill`, the bans — `/kline`, `/gline`,
   `/dline`, `/zline`, `/gzline`, `/xline`, `/resv`, `/shun` and their
   `/un…` — the walls (`/wallops`, `/operwall`, `/globops`, `/locops`), the

@@ -1868,6 +1868,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
                 appendTo(server, qs(e.channel), e.action ? LineKind::Action : LineKind::Message,
                      qs(e.from.nick), qs(e.text), prefixes);
+                if (!e.action) {
+                    checkOperit(server, qs(e.channel), qs(e.from.nick), qs(e.text));
+                }
                 if (!textEvents_.isEmpty() && !e.action) {
                     // Scripts triggered here act on this message's network.
                     ServerConnection* previous = active_;
@@ -2093,6 +2096,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 params.reserve(static_cast<qsizetype>(e.params.size()));
                 for (const std::string& param : e.params) {
                     params.append(qs(param));
+                }
+                if (operitNumeric(server, e.code, params)) {
+                    return;
                 }
                 if (showWhoisNumeric(e.code, qs(e.text), params)) {
                     return;
@@ -3195,6 +3201,107 @@ void MainWindow::applyAutoModes(ServerConnection* server, const QString& channel
 
     server->session().sendCommand(
         "MODE", {channel.toStdString(), std::string("+") + wanted, target.toStdString()});
+}
+
+void MainWindow::checkOperit(ServerConnection* server, const QString& channel,
+                             const QString& nick, const QString& text) {
+    QSettings settings;
+    if (!settings.value(QStringLiteral("operit/enabled"), false).toBool()) {
+        return;
+    }
+    QString word = settings.value(QStringLiteral("operit/word")).toString().trimmed();
+    if (word.isEmpty()) {
+        word = QStringLiteral("operit");
+    }
+    if (qs(formatted(text).text).trimmed().compare(word, Qt::CaseInsensitive) != 0) {
+        return;
+    }
+    const QStringList allowed =
+        settings.value(QStringLiteral("operit/channels"))
+            .toString()
+            .split(QRegularExpression(QStringLiteral("[\\s,]+")), Qt::SkipEmptyParts);
+    const bool here = std::any_of(allowed.begin(), allowed.end(), [&](const QString& glob) {
+        return globMatch(glob, channel);
+    });
+    if (!here) {
+        return;
+    }
+
+    // Nothing to ask about if we could not give it, or they already have it.
+    const char mine = heldMode(server, channel, qs(server->session().network().myNick()));
+    if (mine != 'q' && mine != 'a' && mine != 'o') {
+        return;
+    }
+    const char theirs = heldMode(server, channel, nick);
+    if (theirs == 'q' || theirs == 'a' || theirs == 'o') {
+        return;
+    }
+
+    const CaseMapping mapping = server->session().network().caseMapping();
+    for (ServerConnection::OperitAsk& ask : server->operitAsks) {
+        if (iequals(ask.nick.toStdString(), nick.toStdString(), mapping)) {
+            if (!ask.channels.contains(channel, Qt::CaseInsensitive)) {
+                ask.channels.append(channel);
+            }
+            return;  // the WHOIS is already out
+        }
+    }
+    server->operitAsks.append({nick, {channel}, false});
+    server->session().sendCommand("WHOIS", {nick.toStdString()});
+}
+
+bool MainWindow::operitNumeric(ServerConnection* server, int code, const QStringList& params) {
+    if (server->operitAsks.isEmpty()) {
+        return false;
+    }
+    // Every WHOIS reply names its subject straight after our own nick.
+    const QString nick = params.value(1);
+    const CaseMapping mapping = server->session().network().caseMapping();
+    const auto ask = std::find_if(server->operitAsks.begin(), server->operitAsks.end(),
+                                  [&](const ServerConnection::OperitAsk& candidate) {
+                                      return iequals(candidate.nick.toStdString(),
+                                                     nick.toStdString(), mapping);
+                                  });
+    if (ask == server->operitAsks.end()) {
+        return false;
+    }
+    // A WHOIS the user asked for about the same person is still shown.
+    const bool alsoTheirs = whoisOutstanding_ &&
+                            iequals(whoisTarget_.toStdString(), nick.toStdString(), mapping);
+
+    switch (code) {
+        case 313:  // RPL_WHOISOPERATOR
+            ask->isOper = true;
+            return !alsoTheirs;
+        case 318:    // RPL_ENDOFWHOIS
+        case 401: {  // ERR_NOSUCHNICK — gone before the answer came
+            const ServerConnection::OperitAsk done = *ask;
+            server->operitAsks.erase(ask);
+            for (const QString& channel : done.channels) {
+                if (!done.isOper) {
+                    appendTo(server, channel, LineKind::Server, QString(),
+                             tr("[operit] %1 asked for op, but is not an IRC operator")
+                                 .arg(done.nick));
+                    continue;
+                }
+                // Checked again: a lot can change in the time a WHOIS takes.
+                const char mine =
+                    heldMode(server, channel, qs(server->session().network().myNick()));
+                const char theirs = heldMode(server, channel, done.nick);
+                if ((mine == 'q' || mine == 'a' || mine == 'o') && theirs != 'q' &&
+                    theirs != 'a' && theirs != 'o') {
+                    server->session().sendCommand(
+                        "MODE", {channel.toStdString(), "+o", done.nick.toStdString()});
+                }
+            }
+            return !alsoTheirs;
+        }
+        default:
+            // The rest of the WHOIS — who they are, where, how idle — is only
+            // in the way of the one line wanted from it.
+            return !alsoTheirs && ((code >= 300 && code < 400) || code == 275 ||
+                                   code == 276 || code == 671);
+    }
 }
 
 void MainWindow::loadHighlights() {

@@ -336,6 +336,16 @@ private:
     /// Hands out op or voice to someone who just joined, when a rule says so
     /// and we hold enough to do it.
     void applyAutoModes(ServerConnection* server, const QString& channel, const Prefix& who);
+
+    /// Someone said something in a channel: if it is the operit word, in a
+    /// channel it is allowed in, and we can give op there, asks the server
+    /// with a WHOIS whether they are an IRC operator.
+    void checkOperit(ServerConnection* server, const QString& channel, const QString& nick,
+                     const QString& text);
+    /// Reads a WHOIS reply about someone who asked for op, and gives it
+    /// when the reply ends having said they are an operator. Returns whether
+    /// the line was ours alone, and so is not to be shown.
+    bool operitNumeric(ServerConnection* server, int code, const QStringList& params);
     void cmdServer(const QString& target, const QString& rest);
     void cmdHelp(const QString& target, const QString& rest);
     void cmdRaw(const QString& target, const QString& rest);

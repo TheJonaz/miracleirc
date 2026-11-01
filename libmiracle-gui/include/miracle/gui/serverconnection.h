@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -57,6 +58,15 @@ public:
     bool userQuit = false;
     /// An IRC operator on this network, until a -o or the connection ends.
     bool oper = false;
+
+    /// Someone who asked for op with the operit word, while the WHOIS that
+    /// says whether they are an IRC operator is out.
+    struct OperitAsk {
+        QString nick;
+        QStringList channels;  ///< Where they asked; usually one.
+        bool isOper = false;   ///< A 313 came back for them.
+    };
+    QList<OperitAsk> operitAsks;
     int reconnectAttempts = 0;
 
     /// The network this connection is expected to reach, as it called itself

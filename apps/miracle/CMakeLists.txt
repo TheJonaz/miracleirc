@@ -1,4 +1,4 @@
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 # The CMake target cannot be called "miracle" — that name belongs to the
 # static library in libmiracle/. OUTPUT_NAME gives the binary the name users

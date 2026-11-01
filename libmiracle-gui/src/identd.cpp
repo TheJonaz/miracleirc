@@ -83,6 +83,16 @@ bool listeningOn113() {
             }
         }
     }
+    // No /proc/net on the BSDs; sockstat says the same, one line per socket
+    // under a header.
+    const QString sockstat = QStandardPaths::findExecutable(
+        QStringLiteral("sockstat"), {QStringLiteral("/usr/bin")});
+    if (!sockstat.isEmpty()) {
+        const QString listening = run(sockstat, {QStringLiteral("-l"), QStringLiteral("-P"),
+                                                 QStringLiteral("tcp"), QStringLiteral("-p"),
+                                                 QString::number(kIdentPort)});
+        return listening.count(QLatin1Char('\n')) >= 1;
+    }
     return false;
 }
 
@@ -150,6 +160,11 @@ QStringList identdInstallCommand() {
     }
     if (!QStandardPaths::findExecutable(QStringLiteral("dnf")).isEmpty()) {
         return {QStringLiteral("pkexec"), QStringLiteral("dnf"), QStringLiteral("install"),
+                QStringLiteral("-y"), QStringLiteral("oidentd")};
+    }
+    if (!QStandardPaths::findExecutable(QStringLiteral("pkg"),
+                                        {QStringLiteral("/usr/sbin")}).isEmpty()) {
+        return {QStringLiteral("pkexec"), QStringLiteral("pkg"), QStringLiteral("install"),
                 QStringLiteral("-y"), QStringLiteral("oidentd")};
     }
     if (!QStandardPaths::findExecutable(QStringLiteral("pacman")).isEmpty()) {

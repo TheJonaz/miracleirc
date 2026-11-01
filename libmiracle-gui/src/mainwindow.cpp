@@ -391,8 +391,11 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
         appendTo(kStatusKey, LineKind::Server, QString(), text);
     });
 
+#ifdef Q_OS_LINUX
     // A few seconds after the window is up, off the critical path of getting
-    // connected. Fire-and-forget; the answer arrives on a signal.
+    // connected. Fire-and-forget; the answer arrives on a signal. Linux only:
+    // what the check finds, and installs, is the apt repository's .deb, and a
+    // BSD build from source is updated by building the next one.
     QTimer::singleShot(4000, this, &MainWindow::checkForUpdate);
 
     // And once an hour thereafter, so a client left running for days still
@@ -402,6 +405,7 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     updateTimer->setInterval(60 * 60 * 1000);  // one hour
     connect(updateTimer, &QTimer::timeout, this, &MainWindow::checkForUpdate);
     updateTimer->start();
+#endif
 
     // The theme chosen last time, restored — with its saved colour overrides,
     // which is why this runs even when no theme was ever picked (the default

@@ -47,6 +47,10 @@ if(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/.git/HEAD"
         "${PROJECT_SOURCE_DIR}/.git/index")
+elseif(EXISTS "${PROJECT_SOURCE_DIR}/source-stamp.cmake")
+    # A source tarball (packaging/make-source-tarball.sh) has no .git, so the
+    # two values were written into it when it was made.
+    include("${PROJECT_SOURCE_DIR}/source-stamp.cmake")
 endif()
 
 # project(VERSION) is the single source of truth; everything here decorates it.

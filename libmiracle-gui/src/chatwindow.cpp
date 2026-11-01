@@ -2,6 +2,7 @@
 
 #include "miracle/gui/chatwindow.h"
 
+#include "miracle/format.h"
 #include "miracle/gui/nicklistview.h"
 
 #include <QInputDialog>
@@ -241,10 +242,14 @@ void ChatWindow::setTopic(const QString& topic) {
         return;
     }
     topic_ = topic;
-    topicLabel_->setToolTip(topic);
+    // The label is plain text, so colour and bold codes are taken out rather
+    // than shown as boxes; the editor still gets them, in topic_.
+    const QString shown =
+        QString::fromStdString(miracle::stripFormatting(topic.toStdString()));
+    topicLabel_->setToolTip(shown);
     const QFontMetrics metrics(topicLabel_->font());
     topicLabel_->setText(
-        metrics.elidedText(topic, Qt::ElideRight, std::max(50, topicLabel_->width() - 12)));
+        metrics.elidedText(shown, Qt::ElideRight, std::max(50, topicLabel_->width() - 12)));
 }
 
 void ChatWindow::setUsers(const std::vector<User>& users, const PrefixMap& prefixes) {

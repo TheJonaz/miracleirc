@@ -15,6 +15,12 @@ Working towards 0.9.0.
 
 ### Added
 
+- **FreeBSD.** `packaging/freebsd/install.sh` builds and installs the client
+  from a source tarball on the CDN, made by
+  `packaging/make-source-tarball.sh`, and can update or uninstall it. On
+  FreeBSD the ident page offers `pkg install oidentd` and finds a daemon on
+  port 113 with `sockstat`. The self-updater, which installs the `.deb`, stays
+  on Linux.
 - **MiracleIRC for phones** (`apps/miracle-mobile`). A Qt Quick client for
   Android, with iOS prepared, on the same libmiracle and libmiracle-net as the
   desktop. It has every network in one list with unread counts, channels and
@@ -283,6 +289,9 @@ Working towards 0.9.0.
   include paths, CMake targets and binaries.
 
 ### Fixed
+
+- The topic bar above a channel showed colour and bold codes as boxes. It
+  now shows the plain text, and the topic editor still gets the codes.
 
 - **A notice or CTCP from another network ended up in its status window
   even with "show in the window in front" switched on.** The window in front

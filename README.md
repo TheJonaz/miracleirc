@@ -74,6 +74,24 @@ depending on it — the client runs fine without one, it just gets a `~` in
 front of its user name. `MIRACLE_PACKAGE_MAINTAINER` sets the Debian
 maintainer field if someone else ever builds the package.
 
+### FreeBSD
+
+The `.deb` is a Linux binary, so FreeBSD builds the same release from source.
+`packaging/make-source-tarball.sh` packs HEAD into
+`miracleirc-<version>.tar.gz` with `miracleirc.latest` beside it (name and
+SHA-256). On the CDN all three go to `/srv/cdn/files/freebsd/`, the installer
+as `install-miracleirc.sh`, with `cdn-publish --freebsd`. On the FreeBSD side:
+
+```sh
+fetch -o - https://cdn.thern.io/files/freebsd/install-miracleirc.sh | sh
+```
+
+It installs `qt6-base`, `cmake-core`, `ninja` and `pkgconf` with `pkg`,
+checks the tarball against `miracleirc.latest`, builds, and installs to `/usr/local`.
+Running it again updates; `sh install-miracleirc.sh --uninstall` removes what it
+installed. The client's own update check is Linux-only, since what it installs
+is the `.deb`.
+
 ## Trying it
 
 ```sh

@@ -101,8 +101,21 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-option(MIRACLE_BUILD_TESTS "Build the test suite" ON)
+# On a phone there is only the mobile client to build: no widgets, no
+# command-line client, and no test runner that could execute there.
+if(ANDROID OR IOS)
+    set(MIRACLE_ON_PHONE ON)
+else()
+    set(MIRACLE_ON_PHONE OFF)
+endif()
+
+if(MIRACLE_ON_PHONE)
+    option(MIRACLE_BUILD_TESTS "Build the test suite" OFF)
+else()
+    option(MIRACLE_BUILD_TESTS "Build the test suite" ON)
+endif()
 option(MIRACLE_BUILD_QT "Build the Qt transport and applications" ON)
+option(MIRACLE_BUILD_MOBILE "Build the Qt Quick mobile client on this platform too" OFF)
 option(MIRACLE_WERROR "Treat compiler warnings as errors" OFF)
 
 # Shared warning set, attached to every target we own. Kept as an INTERFACE
@@ -134,9 +147,14 @@ add_subdirectory(libmiracle)
 if(MIRACLE_BUILD_QT)
     set(CMAKE_AUTOMOC ON)
     add_subdirectory(libmiracle-net)
-    add_subdirectory(libmiracle-gui)
-    add_subdirectory(apps/miracle-cli)
-    add_subdirectory(apps/miracle)
+    if(NOT MIRACLE_ON_PHONE)
+        add_subdirectory(libmiracle-gui)
+        add_subdirectory(apps/miracle-cli)
+        add_subdirectory(apps/miracle)
+    endif()
+    if(MIRACLE_ON_PHONE OR MIRACLE_BUILD_MOBILE)
+        add_subdirectory(apps/miracle-mobile)
+    endif()
 endif()
 
 if(MIRACLE_BUILD_TESTS)
@@ -148,7 +166,7 @@ endif()
 
 include(GNUInstallDirs)
 
-if(MIRACLE_BUILD_QT)
+if(MIRACLE_BUILD_QT AND NOT MIRACLE_ON_PHONE)
     install(TARGETS miracle-app miracle-cli
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 

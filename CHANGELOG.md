@@ -15,6 +15,18 @@ Working towards 0.9.0.
 
 ### Added
 
+- **MiracleIRC for phones** (`apps/miracle-mobile`). A Qt Quick client for
+  Android, with iOS prepared, on the same libmiracle and libmiracle-net as the
+  desktop. It has every network in one list with unread counts, channels and
+  private messages, mIRC colours, clickable links and channels, a member list
+  with op, voice and kick, nick completion, and the everyday commands.
+  On Android, a foreground service keeps the connections up while the app is
+  out of sight, and a mention or a private message arrives as a system
+  notification. Back sends the app to the background rather than quitting. On a
+  tablet, or a phone turned sideways, the window list stays open beside the
+  chat. `apps/miracle-mobile/build-android.sh` builds and signs the APK.
+  On iOS the app builds but has no notifications yet. iOS also pauses a
+  backgrounded app's sockets, so a bouncer is the way to stay present there.
 - **Op for an IRC operator who asks.** Under IRC → Auto op/voice: name a
   word (`operit` by default) and the channels it works in, and when someone
   says it there while you hold op, a quiet WHOIS asks the server whether they

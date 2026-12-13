@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(MiracleIRC
-    VERSION 0.9.0
+    VERSION 0.10.0
     DESCRIPTION "An mIRC-shaped IRC client for Linux"
     HOMEPAGE_URL "https://miracle.thern.io"
     LANGUAGES CXX)

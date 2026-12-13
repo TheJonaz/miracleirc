@@ -47,6 +47,14 @@ bool parseSend(const QString& rest, QString& name, quint32& ip, quint16& port, q
     if (!okIp || !okPort || !okSize) {
         return false;
     }
+    // An address of zero is nowhere, a negative size is nothing, and a port
+    // below 1024 is somebody's mail or web server rather than a DCC listener:
+    // the old trick of an offer that points the victim's client at a service
+    // of the sender's choosing. Port 0 is also how a passive ("reverse") offer
+    // is spelled, which is not supported and must not be dialled.
+    if (ip == 0 || port < 1024 || size < 0) {
+        return false;
+    }
     name = QStringList(tokens.mid(0, tokens.size() - 3)).join(QLatin1Char(' '));
     if (name.startsWith(QLatin1Char('"')) && name.endsWith(QLatin1Char('"')) && name.size() >= 2) {
         name = name.mid(1, name.size() - 2);
@@ -169,15 +177,37 @@ void DccManager::handleRequest(const QString& fromNick, const QString& args) {
     }
     name = QFileInfo(name).fileName();
 
-    const auto answer = QMessageBox::question(
-        parent_, tr("DCC Send"),
-        tr("%1 wants to send you \"%2\" (%3 bytes).\n\nAccept?")
-            .arg(fromNick, name, QString::number(size)));
+    // One question at a time. The dialog below runs its own event loop, so
+    // further offers arrive while it is up; left alone, a stranger could stack
+    // dialogs faster than they can be dismissed. The extra ones are declined
+    // and said so, which is also what the user would have done.
+    if (asking_) {
+        emit status(tr("DCC: declined %1 from %2 (another offer is waiting for an answer).")
+                        .arg(name, fromNick));
+        return;
+    }
+    asking_ = true;
+
+    // Plain text, set explicitly: the nick and the file name are the sender's
+    // to choose, and a message box left to guess would render "<b>" and
+    // friends in them as markup — enough to dress the question up as
+    // something else.
+    QMessageBox box(parent_);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(tr("DCC Send"));
+    box.setTextFormat(Qt::PlainText);
+    box.setText(tr("%1 wants to send you \"%2\" (%3 bytes).\n\nAccept?")
+                    .arg(fromNick, name, QString::number(size)));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
+    const int answer = box.exec();
     if (answer != QMessageBox::Yes) {
+        asking_ = false;
         emit status(tr("DCC: declined %1 from %2.").arg(name, fromNick));
         return;
     }
     const QString savePath = QFileDialog::getSaveFileName(parent_, tr("Save file"), name);
+    asking_ = false;
     if (savePath.isEmpty()) {
         return;
     }
@@ -198,7 +228,12 @@ void DccManager::handleRequest(const QString& fromNick, const QString& args) {
     transfer->socket = socket;
 
     connect(socket, &QTcpSocket::readyRead, this, [this, transfer]() {
-        const QByteArray data = transfer->socket->readAll();
+        QByteArray data = transfer->socket->readAll();
+        // Never more than was offered: the size the user agreed to is the
+        // most that is written, whatever the other end goes on to send.
+        if (data.size() > transfer->size - transfer->done) {
+            data.truncate(transfer->size - transfer->done);
+        }
         transfer->file->write(data);
         transfer->done += data.size();
         // The DCC acknowledgement: total bytes received so far, big-endian.
@@ -227,6 +262,13 @@ void DccManager::finish(Transfer* transfer, const QString& outcome) {
         return;
     }
     transfer->closed = true;
+    // The socket outlives this function (deleteLater), and may yet have things
+    // to say — a disconnect still on its way, an error. Every handler that
+    // would hear them holds `transfer`, which is deleted below, so they are all
+    // cut off first.
+    if (transfer->socket != nullptr) {
+        transfer->socket->disconnect(this);
+    }
     if (transfer->file != nullptr) {
         transfer->file->flush();
         transfer->file->close();

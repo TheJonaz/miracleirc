@@ -66,6 +66,24 @@ bool autostartEnabled() {
     return QFileInfo::exists(autostartFilePath());
 }
 
+/// A path as the Exec key of a desktop entry wants it: quoted, with the
+/// characters that mean something inside the quotes escaped, and '%' doubled
+/// so it is not read as a field code. Unquoted, a path with a space in it
+/// would start a different program with the rest as its arguments.
+QString execQuoted(const QString& path) {
+    QString out = QStringLiteral("\"");
+    for (const QChar c : path) {
+        if (c == QLatin1Char('"') || c == QLatin1Char('`') || c == QLatin1Char('$') ||
+            c == QLatin1Char('\\')) {
+            out += QLatin1Char('\\');
+        } else if (c == QLatin1Char('%')) {
+            out += QLatin1Char('%');
+        }
+        out += c;
+    }
+    return out + QLatin1Char('"');
+}
+
 /// Writes or removes that file. Returns an empty string on success, or what
 /// went wrong — a read-only home, say — for the caller to show.
 QString setAutostartEnabled(bool on) {
@@ -92,7 +110,7 @@ QString setAutostartEnabled(bool on) {
         << "Version=1.0\n"
         << "Name=Miracle IRC\n"
         << "Comment=An mIRC-shaped IRC client\n"
-        << "Exec=" << QCoreApplication::applicationFilePath() << "\n"
+        << "Exec=" << execQuoted(QCoreApplication::applicationFilePath()) << "\n"
         << "Icon=miracleirc\n"
         << "Terminal=false\n"
         << "X-GNOME-Autostart-enabled=true\n";
@@ -254,6 +272,7 @@ QWidget* SettingsDialog::buildThemesPage(const QString& currentTheme,
         {QStringLiteral("light"), tr("Light")},
         {QStringLiteral("mirc"), tr("mIRC")},
         {QStringLiteral("northern"), tr("NorthernIRC")},
+        {QStringLiteral("transparent"), tr("Transparent")},
     };
 
     auto* groupLayout = new QVBoxLayout(group);
@@ -804,8 +823,51 @@ QWidget* SettingsDialog::buildIgnorePage() {
     groupLayout->addLayout(form);
     groupLayout->addLayout(buttons);
 
+    // Flood protection: someone who sends too much too fast lands on a
+    // temporary ignore for a while. Written as it is changed, like the list.
+    auto* floodGroup = new QGroupBox(tr("Flood protection"), page);
+    floodGroup->setCheckable(true);
+    QSettings settings;
+    floodGroup->setChecked(settings.value(QStringLiteral("flood/enabled"), true).toBool());
+    connect(floodGroup, &QGroupBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("flood/enabled"), on);
+    });
+
+    const auto spin = [floodGroup](const QString& key, int fallback, int low, int high,
+                                   const QString& suffix) {
+        auto* box = new QSpinBox(floodGroup);
+        box->setRange(low, high);
+        box->setSuffix(suffix);
+        box->setValue(QSettings().value(key, fallback).toInt());
+        QObject::connect(box, &QSpinBox::valueChanged, box,
+                         [key](int value) { QSettings().setValue(key, value); });
+        return box;
+    };
+    auto* floodLines = spin(QStringLiteral("flood/lines"), 8, 2, 100, tr(" lines"));
+    auto* floodSeconds = spin(QStringLiteral("flood/seconds"), 4, 1, 60, tr(" s"));
+    auto* floodMinutes = spin(QStringLiteral("flood/minutes"), 60, 1, 24 * 60, tr(" min"));
+
+    auto* floodBlurb = new QLabel(
+        tr("Anyone who sends more than this many messages, notices or CTCPs within "
+           "the time below is ignored by host (<tt>*!*@host</tt>) for a while, and "
+           "the window says so. <tt>/ignore</tt> lists them, <tt>/unignore</tt> "
+           "lifts one early; a restart forgives everyone."),
+        floodGroup);
+    floodBlurb->setWordWrap(true);
+    floodBlurb->setTextFormat(Qt::RichText);
+
+    auto* floodForm = new QFormLayout;
+    floodForm->addRow(tr("More than"), floodLines);
+    floodForm->addRow(tr("Within"), floodSeconds);
+    floodForm->addRow(tr("Ignore for"), floodMinutes);
+
+    auto* floodLayout = new QVBoxLayout(floodGroup);
+    floodLayout->addWidget(floodBlurb);
+    floodLayout->addLayout(floodForm);
+
     auto* layout = new QVBoxLayout(page);
-    layout->addWidget(group);
+    layout->addWidget(group, 1);
+    layout->addWidget(floodGroup);
     return page;
 }
 

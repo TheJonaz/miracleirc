@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
+
+# Nothing here publishes or writes back; a read-only token is all it needs.
+permissions:
+  contents: read
 
 jobs:
   build-and-test:

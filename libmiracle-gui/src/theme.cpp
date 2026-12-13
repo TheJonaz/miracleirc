@@ -278,4 +278,50 @@ Theme Theme::northern() {
     return theme;
 }
 
+Theme Theme::transparent() {
+    // Glass over the desktop. The ground is a near-black smoke that only
+    // tints what is behind it, so the text has to carry on its own: brighter
+    // and more saturated than in Dark, because a light wallpaper may sit
+    // straight under a line. Each nick keeps a colour of its own, as in
+    // NorthernIRC, picked from the bright end so none of them sinks into a
+    // busy background.
+    Theme theme;
+    theme.background = QColor(0x0A, 0x0E, 0x16);  // smoke; drawn at most 55% solid
+    theme.foreground = QColor(0xF4, 0xF7, 0xFC);  // near-white text
+    theme.dim        = QColor(0x9A, 0xA8, 0xBE);  // timestamps, still legible over glass
+    theme.selection  = QColor(0x2E, 0x6C, 0xC8);
+    theme.selectionText = QColor(0xFF, 0xFF, 0xFF);
+    theme.link       = QColor(0x6F, 0xD8, 0xFF);  // ice blue
+    theme.ownNick    = QColor(0xF4, 0xF7, 0xFC);  // per-nick hashing overrides this
+    theme.otherNick  = QColor(0xF4, 0xF7, 0xFC);
+    theme.nickOp     = QColor(0xFF, 0xD1, 0x4F);  // gold
+    theme.nickVoice  = QColor(0x7D, 0xE8, 0x9B);  // mint
+    theme.nickOper   = QColor(0xD1, 0x9C, 0xFF);  // violet
+    theme.activityMessage   = QColor(0xFF, 0x7A, 0x7A);
+    theme.activityEvent     = QColor(0x6F, 0xD8, 0xFF);
+    theme.activityHighlight = QColor(0xFF, 0xA9, 0x4D);
+    theme.join       = QColor(0x7D, 0xE8, 0x9B);  // mint
+    theme.part       = QColor(0xFF, 0x8F, 0x9C);  // coral
+    theme.notice     = QColor(0xFF, 0xD1, 0x4F);  // gold
+    theme.error      = QColor(0xFF, 0x7A, 0x7A);
+    theme.server     = QColor(0xA8, 0xC4, 0xE8);  // pale steel
+    theme.action     = QColor(0xE0, 0x9C, 0xFF);  // violet
+    theme.mode       = QColor(0xA8, 0xC4, 0xE8);
+    theme.nickPalette = {
+        QColor(0x8C, 0xB4, 0xFF),  // cornflower
+        QColor(0xE0, 0x9C, 0xFF),  // violet
+        QColor(0xFF, 0x8F, 0xD0),  // pink
+        QColor(0xFF, 0xA9, 0x4D),  // orange
+        QColor(0x5C, 0xE6, 0xC8),  // aqua
+        QColor(0xB4, 0xE8, 0x6E),  // lime
+        QColor(0xFF, 0xD1, 0x4F),  // gold
+        QColor(0x6F, 0xD8, 0xFF),  // ice
+        QColor(0xFF, 0x8F, 0x9C),  // coral
+        QColor(0xC8, 0xB4, 0xFF),  // lavender
+    };
+    theme.maxOpacity = 55;
+    theme.font = defaultChatFont();
+    return theme;
+}
+
 }  // namespace miracle::gui

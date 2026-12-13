@@ -42,7 +42,8 @@
     <keyword>Messaging</keyword>
   </keywords>
 
-  <url type="homepage">https://github.com/jonaz/miracleirc</url>
+  <url type="homepage">https://miracle.thern.io</url>
+  <url type="vcs-browser">https://github.com/TheJonaz/miracleirc</url>
 
   <developer id="io.thern">
     <name>jonaz</name>

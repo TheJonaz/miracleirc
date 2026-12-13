@@ -118,3 +118,19 @@ TEST(round_trip_is_stable_after_the_first_pass) {
         CHECK_EQ(twice, once);
     }
 }
+
+TEST(line_endings_cannot_be_serialized_into_a_message) {
+    // CR, LF and NUL would end the line where the parameter meant to go on,
+    // and the remainder would be read by the server as another command.
+    miracle::Message message;
+    message.command = "PRIVMSG";
+    message.params = {"#c\r\nQUIT", std::string("hi\r\nQUIT :bye\0x", 15)};
+    message.trailing = true;
+    CHECK_EQ(serialize(message), "PRIVMSG #cQUIT :hiQUIT :byex");
+
+    miracle::Message tagged;
+    tagged.tags.set("k\ney", "v");
+    tagged.prefix.nick = "a\rb";
+    tagged.command = "PING";
+    CHECK_EQ(serialize(tagged), "@key=v :ab PING");
+}

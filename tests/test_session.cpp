@@ -462,6 +462,32 @@ TEST(a_nick_change_is_applied_across_channels) {
     CHECK(!h.channel("#linux")->hasUser("alice", mapping));
 }
 
+TEST(a_newcomer_is_sorted_into_the_member_list) {
+    Harness h;
+    h.registerNow();
+    h.feed(":miracle!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 miracle = #linux :@zed +yan miracle walt");
+    h.feed(":irc.example.net 366 miracle #linux :End of /NAMES list.");
+
+    h.feed(":bob!~b@host JOIN #linux");
+    h.feed(":Anna!~a@host JOIN #linux");
+
+    // Plain members in folded order beneath the ranks, not appended last.
+    CHECK_EQ(nicksOf(*h.channel("#linux")), Params{"@zed", "+yan", "Anna", "bob", "miracle", "walt"});
+}
+
+TEST(a_nick_change_resorts_the_member_list) {
+    Harness h;
+    h.registerNow();
+    h.feed(":miracle!~m@host JOIN #linux");
+    h.feed(":irc.example.net 353 miracle = #linux :@zed adam miracle");
+    h.feed(":irc.example.net 366 miracle #linux :End of /NAMES list.");
+
+    h.feed(":adam!~a@host NICK zack");
+
+    CHECK_EQ(nicksOf(*h.channel("#linux")), Params{"@zed", "miracle", "zack"});
+}
+
 TEST(our_own_nick_change_updates_the_session) {
     Harness h;
     h.registerNow();
@@ -622,6 +648,35 @@ TEST(ctcp_ping_echoes_the_token) {
     h.sent.clear();
     h.feed(":alice!~a@host PRIVMSG miracle :\001PING 1234567890\001");
     CHECK_EQ(h.sent, Params{std::string("NOTICE alice :\001PING 1234567890\001")});
+}
+
+TEST(ctcp_replies_are_rationed) {
+    // A burst of requests must not become a burst of replies: that is how a
+    // stranger gets a client dropped for flooding. Every request is still
+    // seen; only the answers stop.
+    Harness h;
+    h.registerNow();
+    h.sent.clear();
+    for (int i = 0; i < 50; ++i) {
+        h.feed(":alice!~a@host PRIVMSG miracle :\001VERSION\001");
+    }
+    CHECK_EQ(h.countOf<miracle::ev::CtcpRequest>(), std::size_t{50});
+    CHECK(h.sent.size() >= 1);
+    CHECK(h.sent.size() <= 5);
+}
+
+TEST(ctcp_ping_cannot_smuggle_a_second_command) {
+    // A bare CR inside the echoed token would end the line early on servers
+    // that take CR as a terminator, and the rest would run as our command.
+    Harness h;
+    h.registerNow();
+    h.sent.clear();
+    h.feed(":alice!~a@host PRIVMSG miracle :\001PING 1\rQUIT :gone\001");
+    CHECK_EQ(h.sent.size(), std::size_t{1});
+    if (!h.sent.empty()) {
+        CHECK(h.sent.front().find('\r') == std::string::npos);
+        CHECK(h.sent.front().find('\n') == std::string::npos);
+    }
 }
 
 TEST(ctcp_reply_is_its_own_event) {

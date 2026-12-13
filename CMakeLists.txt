@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(MiracleIRC
     VERSION 0.9.0
     DESCRIPTION "An mIRC-shaped IRC client for Linux"
-    HOMEPAGE_URL "https://github.com/jonaz/miracleirc"
+    HOMEPAGE_URL "https://miracle.thern.io"
     LANGUAGES CXX)
 
 # --- version ---------------------------------------------------------------
@@ -145,6 +145,43 @@ target_compile_options(miracle_qt_warnings INTERFACE
     -Wshadow
     -Wnon-virtual-dtor
     $<$<BOOL:${MIRACLE_WERROR}>:-Werror>)
+
+# --- hardening ---------------------------------------------------------------
+#
+# A chat client parses whatever strangers send it, so the binaries are built
+# the way a distribution would build them: position independent (for ASLR),
+# with stack protectors, libstdc++'s cheap bounds assertions, and a GOT that
+# is read-only by the time main() runs. dpkg-buildflags would add most of this
+# for a package built the Debian way; the .deb here comes from CPack, which
+# adds none of it. The phone toolchains bring their own.
+option(MIRACLE_HARDENING "Build with exploit mitigations" ON)
+if(MIRACLE_HARDENING AND NOT MIRACLE_ON_PHONE AND NOT MSVC)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    include(CheckPIESupported)
+    check_pie_supported(LANGUAGES CXX)
+
+    add_compile_options(-fstack-protector-strong)
+    add_compile_definitions(_GLIBCXX_ASSERTIONS)
+
+    # _FORTIFY_SOURCE needs optimisation, and some compilers (Ubuntu's) already
+    # turn it on at a higher level than we would ask for: defining it again
+    # would be a redefinition warning at best and a downgrade at worst.
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_FLAGS "-O2")
+    check_cxx_source_compiles("
+        #ifndef _FORTIFY_SOURCE
+        #error not on by default
+        #endif
+        int main() { return 0; }" MIRACLE_FORTIFY_IS_DEFAULT)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if(NOT MIRACLE_FORTIFY_IS_DEFAULT)
+        add_compile_definitions($<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=2>)
+    endif()
+
+    if(UNIX AND NOT APPLE)
+        add_link_options(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+    endif()
+endif()
 
 add_subdirectory(libmiracle)
 

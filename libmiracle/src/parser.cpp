@@ -154,6 +154,22 @@ bool needsColon(const std::string& param) noexcept {
            param.find(kSpace) != std::string::npos;
 }
 
+/// Appends `text` with the bytes that would end the line taken out.
+///
+/// CR, LF and NUL cannot be part of anything on an IRC line: the first two
+/// end it, and servers differ on whether a bare CR does. Left in, a parameter
+/// carrying one would turn the rest of itself into a second command — and
+/// parameters are routinely built from what a stranger sent (a CTCP PING is
+/// echoed back verbatim) or from an unescaped message tag. So they are
+/// dropped here, at the one place every outgoing line passes through.
+void appendSafe(std::string& out, std::string_view text) {
+    for (const char c : text) {
+        if (c != '\r' && c != '\n' && c != '\0') {
+            out.push_back(c);
+        }
+    }
+}
+
 }  // namespace
 
 std::string_view describe(ParseError error) noexcept {
@@ -241,7 +257,7 @@ std::string serialize(const Message& message) {
                 out.push_back(';');
             }
             first = false;
-            out += key;
+            appendSafe(out, key);
             if (!value.empty()) {
                 out.push_back('=');
                 out += escapeTagValue(value);
@@ -252,11 +268,11 @@ std::string serialize(const Message& message) {
 
     if (!message.prefix.empty()) {
         out.push_back(':');
-        out += message.prefix.str();
+        appendSafe(out, message.prefix.str());
         out.push_back(kSpace);
     }
 
-    out += message.command;
+    appendSafe(out, message.command);
 
     for (std::size_t i = 0; i < message.params.size(); ++i) {
         const std::string& param = message.params[i];
@@ -265,7 +281,7 @@ std::string serialize(const Message& message) {
         if (isLast && (message.trailing || needsColon(param))) {
             out.push_back(':');
         }
-        out += param;
+        appendSafe(out, param);
     }
 
     return out;

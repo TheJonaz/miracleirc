@@ -27,6 +27,10 @@ Connection::Connection(EventBus& bus, Session& session, QObject* parent)
     connectTimer_->setInterval(kConnectTimeoutMs);
     connect(connectTimer_, &QTimer::timeout, this, &Connection::onConnectTimeout);
 
+    idleTimer_ = new QTimer(this);
+    idleTimer_->setSingleShot(true);
+    connect(idleTimer_, &QTimer::timeout, this, &Connection::onIdleTimeout);
+
     connect(socket_, &QSslSocket::connected, this, &Connection::onConnected);
     connect(socket_, &QSslSocket::encrypted, this, &Connection::onConnected);
     connect(socket_, &QSslSocket::disconnected, this, &Connection::onDisconnected);
@@ -90,6 +94,7 @@ void Connection::connectToServer(const QString& host, std::uint16_t port, bool u
 
 void Connection::disconnectFromServer() {
     connectTimer_->stop();
+    idleTimer_->stop();
     socket_->disconnectFromHost();
 }
 
@@ -126,6 +131,8 @@ void Connection::onConnected() {
         return;
     }
     connectTimer_->stop();
+    pingOutstanding_ = false;
+    idleTimer_->start(kIdlePingMs);
     session_.onConnected();
 }
 
@@ -149,8 +156,34 @@ void Connection::onConnectTimeout() {
     socket_->abort();
 }
 
+void Connection::onIdleTimeout() {
+    if (!isConnected()) {
+        return;
+    }
+    if (pingOutstanding_) {
+        // Asked and heard nothing back, not even unrelated traffic: the path
+        // to the server is gone. Close it here rather than wait for a write
+        // to fail, which would only happen the next time the user typed.
+        emit diagnostic(QStringLiteral("no reply from the server in %1 s")
+                            .arg((kIdlePingMs + kPingTimeoutMs) / 1000));
+        announceDisconnect(QStringLiteral("ping timeout"));
+        socket_->abort();
+        return;
+    }
+    // Before registration a PING draws ERR_NOTREGISTERED on some servers, and
+    // the server is busy talking to us then anyway; just look again later.
+    if (!session_.registered()) {
+        idleTimer_->start(kIdlePingMs);
+        return;
+    }
+    pingOutstanding_ = true;
+    session_.sendCommand("PING", {"miracle-keepalive"}, /*trailing=*/true);
+    idleTimer_->start(kPingTimeoutMs);
+}
+
 void Connection::announceDisconnect(const QString& reason) {
     connectTimer_->stop();
+    idleTimer_->stop();
     if (announcedDisconnect_) {
         return;
     }
@@ -160,6 +193,10 @@ void Connection::announceDisconnect(const QString& reason) {
 
 void Connection::onReadyRead() {
     buffer_ += socket_->readAll();
+    // Anything at all from the server proves the path is alive, so it both
+    // answers an outstanding keep-alive and pushes the next one back.
+    pingOutstanding_ = false;
+    idleTimer_->start(kIdlePingMs);
     consumeBuffer();
 }
 

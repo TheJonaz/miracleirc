@@ -198,12 +198,15 @@ void ChatView::buildEntry(Entry& entry) const {
 
     if (!line.source.isEmpty()) {
         // A plain message shows <nick>; everything else shows the bare nick,
-        // which is how mIRC distinguishes speech from events.
+        // which is how mIRC distinguishes speech from events. An action keeps
+        // the status prefix too — "* @nick waves" — so who holds op in the
+        // channel reads the same whether they talk or act.
         const bool speech =
             line.kind == LineKind::Message || line.kind == LineKind::OwnMessage;
-        const QString shown = speech ? QStringLiteral("<") + line.prefixes + line.source +
-                                           QStringLiteral("> ")
-                                     : line.source + QLatin1Char(' ');
+        const QString shown =
+            speech ? QStringLiteral("<") + line.prefixes + line.source + QStringLiteral("> ")
+            : line.kind == LineKind::Action ? line.prefixes + line.source + QLatin1Char(' ')
+                                            : line.source + QLatin1Char(' ');
         QTextCharFormat format;
         // With a nick palette (as NorthernIRC has), everyone — including you —
         // is coloured by their own name, so a conversation is a scatter of
@@ -665,6 +668,24 @@ void ChatView::mouseReleaseEvent(QMouseEvent* event) {
     QAbstractScrollArea::mouseReleaseEvent(event);
 }
 
+void ChatView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) {
+        QAbstractScrollArea::mouseDoubleClickEvent(event);
+        return;
+    }
+    // On a link or a nick the first click already did what it does there;
+    // a second one is not a request for something else.
+    const Link* link = nullptr;
+    static_cast<void>(cursorAt(event->pos(), &link));
+    if (link != nullptr || !nickAt(event->pos()).isEmpty()) {
+        return;
+    }
+    selectionAnchor_ = Cursor{};
+    selectionCursor_ = Cursor{};
+    viewport()->update();
+    emit doubleClicked();
+}
+
 void ChatView::keyPressEvent(QKeyEvent* event) {
     if (event->matches(QKeySequence::Copy)) {
         copySelection();
@@ -789,6 +810,7 @@ void ChatView::contextMenuEvent(QContextMenuEvent* event) {
     QAction* clearAction = menu.addAction(tr("Clear &Window"));
     connect(clearAction, &QAction::triggered, this, &ChatView::clear);
 
+    emit contextMenuAboutToShow(&menu);
     menu.exec(event->globalPos());
 }
 

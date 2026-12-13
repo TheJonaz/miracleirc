@@ -76,6 +76,12 @@ struct Theme {
     /// as a switch in case a non-blurring glow is built later). Off everywhere.
     bool glow = false;
 
+    /// The most solid any panel is drawn, in percent. 100 leaves the panels to
+    /// the transparency sliders alone; the Transparent theme lowers it, so the
+    /// desktop shows through without the sliders being touched, and a slider
+    /// set lower still wins.
+    int maxOpacity = 100;
+
     /// Per-nick colours. When non-empty, a nick in a message — and a plain
     /// member in the list — is coloured by hashing it into this palette, so
     /// each person keeps a stable colour of their own (as NorthernIRC does).
@@ -106,6 +112,11 @@ struct Theme {
     /// ground with light text, gold ops (@), green voice (+), and per-nick
     /// colours in a bright blue/pink/purple set.
     [[nodiscard]] static Theme northern();
+
+    /// Transparent: the panels are see-through glass over the desktop, at most
+    /// 55% solid, with bright text and per-nick colours strong enough to read
+    /// over whatever wallpaper sits behind them.
+    [[nodiscard]] static Theme transparent();
 
     /// One editable colour of a theme: a stable id to save it under, a label a
     /// person reads, and the member it addresses. The Colors options page and

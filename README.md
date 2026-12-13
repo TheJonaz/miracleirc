@@ -59,6 +59,9 @@ one — and a later commit always sorts newer.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
+What the client assumes about the network, what it stores and how, and where
+to report a vulnerability are in [SECURITY.md](SECURITY.md).
+
 ## Packaging
 
 ```sh

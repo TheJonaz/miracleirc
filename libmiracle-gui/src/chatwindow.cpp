@@ -121,8 +121,15 @@ ChatWindow::ChatWindow(WindowKind kind, QString target, QWidget* parent)
                           : std::function<void(const QString&)>());
                 menu.exec(where);
             });
+    connect(chatView_, &ChatView::contextMenuAboutToShow, this,
+            [this](QMenu* menu) { emit contextMenuAboutToShow(target_, menu); });
     connect(chatView_, &ChatView::linkActivated, this, &ChatWindow::linkActivated);
     connect(chatView_, &ChatView::clicked, this, &ChatWindow::focusInput);
+    connect(chatView_, &ChatView::doubleClicked, this, [this]() {
+        if (kind_ == WindowKind::Channel) {
+            emit banListRequested(target_);
+        }
+    });
 
     setFocusProxy(input_);
 }

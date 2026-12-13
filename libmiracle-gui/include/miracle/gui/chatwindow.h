@@ -16,6 +16,8 @@ class QLabel;
 class QToolButton;
 class QSplitter;
 
+class QMenu;
+
 namespace miracle::gui {
 
 class ServerConnection;
@@ -117,11 +119,18 @@ signals:
     /// The user asked for a new topic on `target`.
     void topicChangeRequested(const QString& target, const QString& topic);
 
+    /// A channel's scrollback was double-clicked: the cue for its ban list.
+    void banListRequested(const QString& channel);
+
     /// The user pressed the window's own close mark.
     void leaveRequested(const QString& target);
 
     /// A picture was pasted into this window's edit box.
     void imagePasted(const QImage& image);
+
+    /// The scrollback's right-click menu is about to open; see
+    /// ChatView::contextMenuAboutToShow.
+    void contextMenuAboutToShow(const QString& target, QMenu* menu);
 
 protected:
     void paintEvent(QPaintEvent* event) override;

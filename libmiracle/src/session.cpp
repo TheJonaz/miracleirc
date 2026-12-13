@@ -13,6 +13,7 @@ namespace {
 
 constexpr char kCtcpDelimiter = '\001';
 constexpr std::string_view kActionPrefix = "ACTION ";
+constexpr std::size_t kMaxCtcpPingToken = 64;
 
 /// The IRCv3 server-time tag, when the message carries one. Empty otherwise,
 /// which the interface reads as "stamp it with now". A bouncer's playback and
@@ -652,6 +653,9 @@ void Session::handleJoin(const Message& message) {
         user.account = std::string(message.param(1));
     }
     channel.addUser(std::move(user), network_.caseMapping());
+    // A newcomer is appended; put them where the list's order says they go,
+    // or the member list shows them at the bottom until the next NAMES.
+    channel.sortUsers(network_.isupport().prefixes(), network_.caseMapping());
 
     bus_.publish(ev::Joined{message.prefix, channelName, self, serverTime(message)});
 }
@@ -701,7 +705,12 @@ void Session::handleNick(const Message& message) {
     const std::string to(message.param(0));
     const bool self = network_.isMe(from);
 
-    network_.renameUserEverywhere(from, to);
+    // A new name sorts somewhere else in every channel the person is in.
+    for (const std::string& name : network_.renameUserEverywhere(from, to)) {
+        if (Channel* channel = network_.channel(name)) {
+            channel->sortUsers(network_.isupport().prefixes(), network_.caseMapping());
+        }
+    }
     if (self) {
         network_.setMyNick(to);
     }
@@ -817,13 +826,20 @@ void Session::handleCtcp(const Prefix& from, const std::string& target, std::str
     const auto [command, args] = splitCtcp(payload);
 
     // Auto-answers, sent back as a NOTICE wrapped in \001, to the sender.
+    // Rationed (see ctcpAllowance_), and never sent to a server or to nobody:
+    // a prefix without a nick has no one to answer.
     const auto reply = [&](const std::string& body) {
+        if (from.nick.empty() || !takeCtcpReply()) {
+            return;
+        }
         notice(from.nick, kCtcpDelimiter + body + kCtcpDelimiter);
     };
     if (command == "VERSION") {
         reply("VERSION " + config_.version);
     } else if (command == "PING") {
-        reply("PING " + args);  // echo the token straight back
+        // The token is echoed back, but only as much of it as a token needs:
+        // the rest of a 500-byte "token" is somebody using us to send text.
+        reply("PING " + args.substr(0, kMaxCtcpPingToken));
     } else if (command == "TIME") {
         std::time_t now = std::time(nullptr);
         char buffer[64];
@@ -843,6 +859,18 @@ void Session::handleCtcp(const Prefix& from, const std::string& target, std::str
     // layer above (the DCC manager, the interface) to deal with.
 
     bus_.publish(ev::CtcpRequest{from, target, command, args, time});
+}
+
+bool Session::takeCtcpReply() {
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed = std::chrono::duration<double>(now - ctcpRefilled_).count();
+    ctcpRefilled_ = now;
+    ctcpAllowance_ = std::min(kCtcpBurst, ctcpAllowance_ + elapsed / kCtcpSecondsPerReply);
+    if (ctcpAllowance_ < 1.0) {
+        return false;
+    }
+    ctcpAllowance_ -= 1.0;
+    return true;
 }
 
 void Session::handleNotice(const Message& message) {

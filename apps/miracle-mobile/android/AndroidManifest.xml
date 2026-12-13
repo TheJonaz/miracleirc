@@ -22,11 +22,15 @@
         android:largeScreens="true"
         android:normalScreens="true"
         android:smallScreens="true" />
+    <!-- allowBackup is off because the settings hold server and SASL
+         passwords, which have no business in a cloud or adb backup. -->
     <application
         android:name="org.qtproject.qt.android.bindings.QtApplication"
         android:hardwareAccelerated="true"
         android:label="MiracleIRC"
         android:icon="@drawable/icon"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
         android:enableOnBackInvokedCallback="false">
         <activity
             android:name="org.qtproject.qt.android.bindings.QtActivity"

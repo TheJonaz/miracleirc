@@ -8,6 +8,8 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 qt_add_library(miracle-gui STATIC
     src/aboutdialog.cpp
+    src/asciiplay.cpp
+    src/banlistdialog.cpp
     src/channellistdialog.cpp
     src/autorule.cpp
     src/chatview.cpp
@@ -27,6 +29,8 @@ qt_add_library(miracle-gui STATIC
     src/theme.cpp
     src/updatechecker.cpp
     include/miracle/gui/aboutdialog.h
+    include/miracle/gui/asciiplay.h
+    include/miracle/gui/banlistdialog.h
     include/miracle/gui/channellistdialog.h
     include/miracle/gui/autorule.h
     include/miracle/gui/chatview.h

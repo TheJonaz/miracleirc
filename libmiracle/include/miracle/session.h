@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -158,6 +159,10 @@ private:
 
     std::string nextNickAttempt();
 
+    /// Spends one automatic CTCP reply, if there is one to spend. See
+    /// ctcpAllowance_.
+    bool takeCtcpReply();
+
     EventBus& bus_;
     SessionConfig config_;
     Network network_;
@@ -174,6 +179,16 @@ private:
     /// SASL holds CAP END open while it runs, so registration waits for the
     /// authentication result rather than racing past it.
     bool saslInProgress_ = false;
+
+    /// Automatic CTCP replies are rationed: a handful at once, then one every
+    /// couple of seconds. Each reply is a line a stranger made us send, and
+    /// without a limit a burst of requests — to us, or to a channel we sit in
+    /// — is enough to have the server drop us for flooding. Requests past the
+    /// limit are still published; they are simply not answered.
+    double ctcpAllowance_ = kCtcpBurst;
+    std::chrono::steady_clock::time_point ctcpRefilled_ = std::chrono::steady_clock::now();
+    static constexpr double kCtcpBurst = 4.0;
+    static constexpr double kCtcpSecondsPerReply = 2.0;
 
     /// Channels whose NAMES burst is still arriving. The user list is rebuilt
     /// from scratch on 366 rather than merged, so that a re-issued /names

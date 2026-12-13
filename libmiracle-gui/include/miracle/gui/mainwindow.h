@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 
@@ -45,6 +46,7 @@ namespace miracle::gui {
 class NotesWindow;
 class MediaUploader;
 
+class BanListDialog;
 class ChannelListDialog;
 class DccManager;
 
@@ -134,10 +136,33 @@ private:
     /// attempt and is capped, so a server that is down does not get hammered.
     void scheduleReconnect(ServerConnection* server);
 
-    /// Writes out the networks currently connected — where each dialled and
-    /// which channels it is on — so restoreOpenNetworks can dial them again.
-    /// Called as the client closes.
+    /// Writes out the networks currently open — where each dialled and which
+    /// channels it is on — so restoreOpenNetworks can dial them again. Called
+    /// as the client closes, and (through scheduleSessionSave) whenever that
+    /// set changes, so a client that never closes cleanly is not restored
+    /// from a snapshot taken days of joins and parts ago.
     void saveOpenNetworks();
+    void scheduleSessionSave();
+
+    /// Playing a text file — ASCII art, usually — into a channel or query, a
+    /// line at a time with a pause between, so the server's flood limit is
+    /// never reached. One playback per network at a time, for the same
+    /// reason: two at once would double the rate.
+    struct Playback {
+        ServerConnection* server = nullptr;
+        QString target;
+        QString name;  ///< The file's name, for the messages about it.
+        QStringList lines;
+        int next = 0;
+    };
+    void choosePlaybackFile(ServerConnection* server, const QString& target);
+    void startPlayback(ServerConnection* server, const QString& target, const QString& path);
+    void stopPlayback(const QString& key);
+    void playbackTick();
+
+    /// Keeps `server->channels` in step with our own joins and parts.
+    void rememberChannel(ServerConnection* server, const QString& channel);
+    void forgetChannel(ServerConnection* server, const QString& channel);
 
     /// `server` is the network the event arrived on — the one whose session it
     /// concerns, which is not always the active one.
@@ -276,6 +301,7 @@ private:
     void cmdNames(const QString& target, const QString& rest);
     void cmdList(const QString& target, const QString& rest);
     void cmdInvite(const QString& target, const QString& rest);
+    void cmdLinks(const QString& target, const QString& rest);
     void cmdAutoOp(const QString& target, const QString& rest);
     void cmdAutoVoice(const QString& target, const QString& rest);
     void editAutoRules(const QString& target, const QString& rest, char mode);
@@ -322,6 +348,12 @@ private:
     /// nick!user@host matches a mask on the ignore list.
     [[nodiscard]] bool isIgnored(const Prefix& from) const;
 
+    /// Flood protection. Counts a line from `from`, said in `where`, and when
+    /// it is one more than flood/lines inside flood/seconds puts the sender's
+    /// host on the temporary ignore list for flood/minutes and says so there.
+    /// True when the line should be dropped.
+    bool floodCheck(ServerConnection* server, const Prefix& from, const QString& where);
+
     /// Whether `text`, said on `server`, should catch the eye: our nick when
     /// that is switched on, or any of the extra words, as whole words.
     [[nodiscard]] bool isHighlight(ServerConnection* server, const QString& text) const;
@@ -367,6 +399,19 @@ private:
     /// one of them and it should go wherever numerics normally go.
     [[nodiscard]] bool showWhoisNumeric(int code, const QString& text,
                                         const QStringList& params);
+    /// Opens the ban and exception lists of `channel` on `server` (or raises
+    /// them if open) and asks the server for both.
+    void openBanList(ServerConnection* server, const QString& channel);
+    /// Sets the clock's text to now, and its timer to the next whole minute.
+    void tickClock();
+    /// A month calendar under the clock, today marked, gone on the next click.
+    void showCalendar();
+    /// Asks for one list, 'b' or 'e', into an open ban-list window.
+    void requestBanList(ServerConnection* server, const QString& channel, char mode);
+    /// 367/368 and 348/349: into the channel's ban-list window when it is
+    /// open, otherwise as lines in the channel.
+    bool banListNumeric(ServerConnection* server, int code, const QStringList& params);
+
     /// Renders the numerics whose content lives in the parameters rather than
     /// the trailing text, where the generic fallback would throw it away.
     [[nodiscard]] bool showListNumeric(int code, const QString& text,
@@ -505,10 +550,17 @@ private:
     QLabel* statusServer_ = nullptr;
     QLabel* statusLag_ = nullptr;
     QLabel* statusUpdate_ = nullptr;  ///< The update mark; hidden until there is one.
+    /// The clock at the right end of the status bar: date and time, a click
+    /// opens a calendar. View → Clock hides it.
+    QToolButton* statusClock_ = nullptr;
+    QTimer* clockTimer_ = nullptr;
 
     QAction* connectAction_ = nullptr;      ///< Connect ⇄ Disconnect, one button.
     QToolButton* favouritesButton_ = nullptr;
     ChannelListDialog* channelList_ = nullptr;  ///< The /list window; created on first use.
+    /// Open ban-list windows, by windowKey of their channel. Each deletes
+    /// itself on close, which clears its entry here.
+    QHash<QString, QPointer<BanListDialog>> banLists_;
     DccManager* dccManager_ = nullptr;          ///< DCC file transfers.
 
     QSystemTrayIcon* tray_ = nullptr;  ///< For desktop notifications; null when unavailable.
@@ -523,9 +575,16 @@ private:
     MediaUploader* uploader_ = nullptr;   ///< Made on first use, then kept.
     QAction* uploadAction_ = nullptr;     ///< Disabled while an upload runs.
     PanelOpacity panelOpacity_;  ///< Per-panel translucency; 100 = solid.
+
+    /// The sliders' opacity, capped by the theme's own (the Transparent theme
+    /// draws every panel at most 55% solid). What is actually applied.
+    [[nodiscard]] PanelOpacity effectiveOpacity() const;
     QHash<QString, ChatWindow*> windows_;
     QHash<QString, QMdiSubWindow*> subWindows_;
     bool quitting_ = false;
+    QTimer* sessionSaveTimer_ = nullptr;  ///< Coalesces scheduleSessionSave.
+    QHash<QString, Playback> playbacks_;  ///< By windowKey.
+    QTimer* playbackTimer_ = nullptr;
 
     /// Window → Tile or Cascade was chosen, and no window has been maximised
     /// since. Until then the client leaves the layout alone; otherwise the
@@ -568,6 +627,11 @@ private:
     /// each /ignore or /unignore. Kept as read: a message from a match never
     /// reaches a window.
     QStringList ignoreMasks_;
+    /// Flood protection: when each host was last heard from (ms since the
+    /// epoch, oldest first), and the masks it has ignored with when each one
+    /// lapses. In memory only — a restart forgives.
+    QHash<QString, QList<qint64>> floodSeen_;
+    QHash<QString, QDateTime> floodIgnores_;
     QList<AutoRule> autoRules_;  ///< Auto-op and auto-voice, by hostmask.
 
     /// What highlights a line. Kept here rather than read per line, and

@@ -9,6 +9,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QCalendarWidget>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QCryptographicHash>
@@ -17,17 +18,19 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
-#include <QMessageBox>
-#include <QPainter>
-#include <QPushButton>
-#include <QStyledItemDelegate>
+#include <QLocale>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPushButton>
+#include <QScreen>
 #include <QSplitter>
-#include <QStatusBar>
 #include <QSslCertificate>
 #include <QSslError>
+#include <QStatusBar>
+#include <QStyledItemDelegate>
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QUrl>
@@ -45,6 +48,7 @@
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QSettings>
+#include <QTemporaryDir>
 #include <QToolButton>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -54,7 +58,9 @@
 #include "miracle/binary.h"
 #include "miracle/casemap.h"
 #include "miracle/gui/aboutdialog.h"
+#include "miracle/gui/asciiplay.h"
 #include "miracle/gui/autorule.h"
+#include "miracle/gui/banlistdialog.h"
 #include "miracle/gui/channellistdialog.h"
 #include "miracle/gui/connectdialog.h"
 #include "miracle/gui/dccmanager.h"
@@ -214,12 +220,30 @@ QString expandScript(const QString& body, const QStringList& args, const QString
     return out;
 }
 
-/// Normalises what a person typed to /ignore into a full mask: a bare nick
-/// becomes "nick!*@*", so /ignore fred silences fred from any host.
+/// Completes what a person typed to /ban, /ignore or /autoop into a full
+/// nick!user@host mask. A bare word is a nick, and becomes "nick!*@*" — the
+/// narrowest mask that follows the person rather than the host. A user@host
+/// gets "*!" in front, and a nick!user gets "@*" behind.
+///
+/// The client fills the gaps itself because a server left to do it guesses
+/// differently: given "*amelia@example.org", ratbox and its kin read the part
+/// before the @ as a nick and set "amelia!*@example.org" (the leading star
+/// trimmed as well), which is not the ban that was typed.
 QString normalizeMask(const QString& raw) {
     QString mask = raw.trimmed();
-    if (!mask.contains(QLatin1Char('!')) && !mask.contains(QLatin1Char('@'))) {
-        mask += QStringLiteral("!*@*");
+    if (mask.isEmpty()) {
+        return mask;
+    }
+    const bool hasBang = mask.contains(QLatin1Char('!'));
+    const bool hasAt = mask.contains(QLatin1Char('@'));
+    if (!hasBang && !hasAt) {
+        return mask + QStringLiteral("!*@*");
+    }
+    if (!hasBang) {
+        return QStringLiteral("*!") + mask;
+    }
+    if (!hasAt) {
+        return mask + QStringLiteral("@*");
     }
     return mask;
 }
@@ -291,6 +315,14 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     setWindowTitle(tr("MiracleIRC"));
     resize(1100, 720);
 
+    sessionSaveTimer_ = new QTimer(this);
+    sessionSaveTimer_->setSingleShot(true);
+    sessionSaveTimer_->setInterval(2000);
+    connect(sessionSaveTimer_, &QTimer::timeout, this, &MainWindow::saveOpenNetworks);
+
+    playbackTimer_ = new QTimer(this);
+    connect(playbackTimer_, &QTimer::timeout, this, &MainWindow::playbackTick);
+
     // The alpha channel that lets the panels be translucent is only requested
     // when transparency is actually on — a fully opaque window by default, so a
     // fresh install gets no compositor transparency effects at all. Set before
@@ -298,7 +330,8 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // translucent value turns it on in applyPanelOpacity.
     QSettings startupSettings;
     panelOpacity_ = PanelOpacity::load(startupSettings);
-    if (panelOpacity_.anyTranslucent()) {
+    if (panelOpacity_.anyTranslucent() ||
+        themeByName(startupSettings.value(QStringLiteral("theme")).toString()).maxOpacity < 100) {
         setAttribute(Qt::WA_TranslucentBackground, true);
     }
 
@@ -496,6 +529,14 @@ void MainWindow::scheduleReconnect(ServerConnection* server) {
             return;
         }
         appendTo(server, kStatusKey, LineKind::Server, QString(), tr("Reconnecting..."));
+        // The drop emptied the session's channel list, but not ours: the
+        // channels that were open go back on once the network registers. A
+        // bouncer that has kept them joined treats the JOIN as a no-op.
+        for (const QString& channel : server->channels) {
+            if (!server->pendingJoins.contains(channel, Qt::CaseInsensitive)) {
+                server->pendingJoins.append(channel);
+            }
+        }
         server->connection().connectToServer(server->host, server->port, server->tls);
     });
 }
@@ -633,6 +674,16 @@ void MainWindow::buildMenus() {
     connect(view, &QMenu::aboutToShow, this, readNotifications);
     connect(notifications, &QAction::toggled, this, [](bool on) {
         QSettings().setValue(QStringLiteral("notify/enabled"), on);
+    });
+
+    QAction* clock = view->addAction(tr("&Clock"));
+    clock->setCheckable(true);
+    clock->setChecked(QSettings().value(QStringLiteral("clock/visible"), true).toBool());
+    connect(clock, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("clock/visible"), on);
+        if (statusClock_ != nullptr) {
+            statusClock_->setVisible(on);
+        }
     });
 
     QAction* settings = view->addAction(tr("&Settings..."));
@@ -804,7 +855,58 @@ void MainWindow::buildStatusBar() {
     statusBar()->addPermanentWidget(statusServer_);
     statusBar()->addPermanentWidget(statusNick_);
     statusBar()->addPermanentWidget(statusLag_);
+
+    // The clock: quiet, at the far end, in the dim colour the timestamps use
+    // (see applyTheme), and a button only so that a click shows the month.
+    statusClock_ = new QToolButton(this);
+    statusClock_->setAutoRaise(true);
+    statusClock_->setCursor(Qt::PointingHandCursor);
+    statusClock_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    connect(statusClock_, &QToolButton::clicked, this, &MainWindow::showCalendar);
+    clockTimer_ = new QTimer(this);
+    clockTimer_->setSingleShot(true);
+    connect(clockTimer_, &QTimer::timeout, this, &MainWindow::tickClock);
+    statusBar()->addPermanentWidget(statusClock_);
+    statusClock_->setVisible(QSettings().value(QStringLiteral("clock/visible"), true).toBool());
+    tickClock();
+
     updateStatusBar();
+}
+
+void MainWindow::tickClock() {
+    const QDateTime now = QDateTime::currentDateTime();
+    const QLocale locale;
+    // "sön 13 dec  09:14" — the day and date short, the time as the
+    // timestamps in the scrollback show it.
+    statusClock_->setText(locale.toString(now, QStringLiteral("ddd d MMM")) +
+                          QStringLiteral("  ") + now.toString(QStringLiteral("HH:mm")));
+    statusClock_->setToolTip(locale.toString(now.date(), QLocale::LongFormat));
+    // To the next whole minute, plus a little so the tick lands after it, not
+    // a hair before: a timer that drifts early would show 09:13 for a second
+    // minute.
+    const int intoMinute = now.time().second() * 1000 + now.time().msec();
+    clockTimer_->start(60'000 - intoMinute + 50);
+}
+
+void MainWindow::showCalendar() {
+    auto* popup = new QCalendarWidget(this);
+    popup->setWindowFlags(Qt::Popup);
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setGridVisible(false);
+    popup->setVerticalHeaderFormat(QCalendarWidget::ISOWeekNumbers);
+    popup->setFirstDayOfWeek(QLocale().firstDayOfWeek());
+    popup->setSelectedDate(QDate::currentDate());
+    popup->adjustSize();
+    // Above the clock and flush with its right edge, kept on the screen.
+    const QPoint corner = statusClock_->mapToGlobal(QPoint(statusClock_->width(), 0));
+    QPoint at(corner.x() - popup->width(), corner.y() - popup->height());
+    if (const QScreen* screen = statusClock_->screen()) {
+        const QRect area = screen->availableGeometry();
+        at.setX(std::clamp(at.x(), area.left(), std::max(area.left(), area.right() - popup->width())));
+        at.setY(std::max(at.y(), area.top()));
+    }
+    popup->move(at);
+    popup->show();
 }
 
 Theme MainWindow::themeByName(const QString& name) {
@@ -818,6 +920,9 @@ Theme MainWindow::themeByName(const QString& name) {
     // replaced it.
     if (name == QStringLiteral("northern") || name == QStringLiteral("neon")) {
         return Theme::northern();
+    }
+    if (name == QStringLiteral("transparent")) {
+        return Theme::transparent();
     }
     return Theme::dark();
 }
@@ -1009,7 +1114,17 @@ void MainWindow::uploadBytes(const QByteArray& bytes, const QString& filename,
 
 void MainWindow::deliverUploadedLink(const QUrl& url) {
     ChatWindow* window = activeWindow();
-    const QString link = url.toString();
+    // What the media host answered goes into the edit box or straight onto
+    // the channel, so it has to be a web address and nothing else. Anything
+    // beginning with a slash would otherwise be run as a command.
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || url.host().isEmpty() ||
+        (scheme != QLatin1String("https") && scheme != QLatin1String("http"))) {
+        appendTo(window != nullptr ? window->target() : kStatusKey, LineKind::Error, QString(),
+                 tr("Upload failed: the media host answered with something that is not a link."));
+        return;
+    }
+    const QString link = QString::fromLatin1(url.toEncoded());
 
     // Into the edit box by default, at the caret, so a caption can be typed
     // around it before it goes anywhere. Sending at once is a setting for
@@ -1120,10 +1235,19 @@ void MainWindow::setTheme(Theme theme) {
     applyPanelOpacity();
 }
 
+PanelOpacity MainWindow::effectiveOpacity() const {
+    PanelOpacity opacity = panelOpacity_;
+    opacity.serverList = std::min(opacity.serverList, theme_.maxOpacity);
+    opacity.chat = std::min(opacity.chat, theme_.maxOpacity);
+    opacity.nickList = std::min(opacity.nickList, theme_.maxOpacity);
+    return opacity;
+}
+
 void MainWindow::applyPanelOpacity() {
     const auto alphaOf = [](int percent) { return std::clamp(percent, 0, 100) * 255 / 100; };
-    const int treeAlpha = alphaOf(panelOpacity_.serverList);
-    const int chatAlpha = alphaOf(panelOpacity_.chat);
+    const PanelOpacity opacity = effectiveOpacity();
+    const int treeAlpha = alphaOf(opacity.serverList);
+    const int chatAlpha = alphaOf(opacity.chat);
 
     // Turn the alpha channel on the first time transparency is enabled. The
     // visual is picked when the native window is created and cannot be
@@ -1134,7 +1258,7 @@ void MainWindow::applyPanelOpacity() {
     // carried across by hand because the new window is a new window to the
     // window manager. It is left on for the session after that; a fresh start
     // with 100% saved is opaque from the outset.
-    if (panelOpacity_.anyTranslucent() && !testAttribute(Qt::WA_TranslucentBackground)) {
+    if (opacity.anyTranslucent() && !testAttribute(Qt::WA_TranslucentBackground)) {
         setAttribute(Qt::WA_TranslucentBackground, true);
         if (isVisible()) {
             const QRect where = geometry();
@@ -1173,7 +1297,7 @@ void MainWindow::applyPanelOpacity() {
 
     // Each window's scrollback, edit box and member list.
     for (ChatWindow* window : windows_) {
-        window->setPanelOpacity(panelOpacity_);
+        window->setPanelOpacity(opacity);
     }
 
     // The status bar is chrome, not a panel: it stays solid. Once the window
@@ -1187,6 +1311,11 @@ void MainWindow::applyPanelOpacity() {
         solid.setColor(QPalette::Window, window);
         bar->setPalette(solid);
         bar->setAutoFillBackground(true);
+    }
+    if (statusClock_ != nullptr) {
+        QPalette dim = statusClock_->palette();
+        dim.setColor(QPalette::ButtonText, theme_.dim);
+        statusClock_->setPalette(dim);
     }
 
     // The central area must not paint an opaque backdrop of its own, or the
@@ -1244,7 +1373,7 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
     window->setServer(server);
     window->setOper(server->oper);
     window->setTheme(theme_);
-    window->setPanelOpacity(panelOpacity_);  // match the window to the current setting
+    window->setPanelOpacity(effectiveOpacity());  // match the window to the current setting
     window->chatView()->setChannelTypes(
         qs(std::string(server->session().network().isupport().chanTypes())));
     // Which words in a line are people, for making them clickable: the
@@ -1266,6 +1395,8 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
             [this](const QImage& image) { uploadImage(QPixmap::fromImage(image)); });
     connect(window, &ChatWindow::leaveRequested, this,
             [this, server](const QString& where) { leaveWindow(server, where); });
+    connect(window, &ChatWindow::banListRequested, this,
+            [this, server](const QString& channel) { openBanList(server, channel); });
     connect(window, &ChatWindow::topicChangeRequested, this,
             [this, server](const QString& where, const QString& topic) {
                 ServerConnection* previous = active_;
@@ -1276,6 +1407,30 @@ ChatWindow* MainWindow::openWindow(ServerConnection* server, const QString& targ
             });
     connect(window, &ChatWindow::linkActivated, this,
             [](const QString& url) { QDesktopServices::openUrl(QUrl(url)); });
+    if (kind == WindowKind::Channel || kind == WindowKind::Query) {
+        connect(window, &ChatWindow::contextMenuAboutToShow, this,
+                [this, server](const QString& where, QMenu* menu) {
+                    menu->addSeparator();
+                    const QString key = windowKey(server, where);
+                    if (playbacks_.contains(key)) {
+                        QAction* stop = menu->addAction(
+                            tr("&Stop Playing %1").arg(playbacks_.value(key).name));
+                        connect(stop, &QAction::triggered, this, [this, key]() {
+                            stopPlayback(key);
+                        });
+                        return;
+                    }
+                    QAction* play = menu->addAction(tr("&Play Text File..."));
+                    play->setToolTip(tr("Send a file, ASCII art and all, a line at a time"));
+                    connect(play, &QAction::triggered, this, [this, server, where]() {
+                        // Out of the menu's own event loop before a dialog
+                        // opens on top of it.
+                        QTimer::singleShot(0, this, [this, server, where]() {
+                            choosePlaybackFile(server, where);
+                        });
+                    });
+                });
+    }
     connect(window, &ChatWindow::queryRequested, this, [this, server](const QString& nick) {
         activateWindow(openWindow(server, nick, WindowKind::Query));
     });
@@ -1390,6 +1545,7 @@ void MainWindow::closeNetwork(ServerConnection* server) {
     // Say goodbye if there is anyone to say it to, and do not dial back: a
     // network closed by hand is closed on purpose.
     server->userQuit = true;
+    scheduleSessionSave();
     if (server->connection().isConnected()) {
         server->session().quit(defaultQuitMessage());
         server->connection().flush();
@@ -1647,7 +1803,8 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     // What we say carries the same status prefix as what anyone else says.
     // The echo is built here rather than at each of the places that speak, so
     // /me, /say, a bare line and a script all get it alike.
-    line.prefixes = (prefixes.isEmpty() && kind == LineKind::OwnMessage)
+    line.prefixes = (prefixes.isEmpty() &&
+                     (kind == LineKind::OwnMessage || kind == LineKind::Action))
                         ? prefixIn(server, target, source)
                         : prefixes;
     line.detectLinks = detectLinks;
@@ -1727,7 +1884,15 @@ void MainWindow::notify(const QString& title, const QString& body) {
     if (tray_ != nullptr && QSystemTrayIcon::supportsMessages()) {
         // The body is the display text; strip colour codes so the popup is
         // clean. 4s is long enough to read a line, short enough not to linger.
-        tray_->showMessage(title, qs(formatted(body).text), QSystemTrayIcon::Information, 4000);
+        QString text = qs(formatted(body).text);
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+        // On Linux and the BSDs this becomes a desktop notification, whose
+        // body the notification server reads as markup: left as it came, a
+        // message could put a link with a false label, or an image fetched
+        // from the sender's server, into the popup.
+        text = text.toHtmlEscaped();
+#endif
+        tray_->showMessage(title, text, QSystemTrayIcon::Information, 4000);
     }
 }
 
@@ -1758,7 +1923,13 @@ void MainWindow::logLine(ServerConnection* server, const QString& target, const 
         if (name.isEmpty()) {
             return QStringLiteral("status");
         }
-        return name.replace(QRegularExpression(QStringLiteral("[^\\w.#+-]")), QStringLiteral("_"));
+        name.replace(QRegularExpression(QStringLiteral("[^\\w.#+-]")), QStringLiteral("_"));
+        // "." and ".." are directories, not names, and a leading dot hides
+        // the file; none of them is what a log should be called.
+        if (name.startsWith(QLatin1Char('.'))) {
+            name.prepend(QLatin1Char('_'));
+        }
+        return name.left(120);
     };
     // The dialled host, which is stable for the whole connection, rather than
     // the display name, which starts as the host and becomes the network name
@@ -1766,11 +1937,24 @@ void MainWindow::logLine(ServerConnection* server, const QString& target, const 
     const QString network = server->host.isEmpty() ? server->displayName : server->host;
     const QDir base(QFileInfo(settings.fileName()).absolutePath());
     const QString dir = base.filePath(QStringLiteral("logs/%1").arg(sanitise(network)));
-    QDir().mkpath(dir);
+    // Logs hold private conversations, so they are the owner's alone: the
+    // folders are closed to everyone else when they are made, and each file
+    // when it is first written.
+    const QString logsRoot = base.filePath(QStringLiteral("logs"));
+    if (!QFileInfo::exists(dir)) {
+        QDir().mkpath(dir);
+        const auto ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        QFile::setPermissions(logsRoot, ownerOnly);
+        QFile::setPermissions(dir, ownerOnly);
+    }
 
     QFile file(QDir(dir).filePath(sanitise(target) + QStringLiteral(".log")));
+    const bool fresh = !file.exists();
     if (!file.open(QIODevice::Append | QIODevice::Text)) {
         return;  // logging is best-effort; a failure never interrupts the chat
+    }
+    if (fresh) {
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     }
     QString line = when.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss "));
     const bool speech = kind == LineKind::Message || kind == LineKind::OwnMessage;
@@ -1842,6 +2026,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     active_ = previous;
                 }
                 server->reconnectAttempts = 0;  // a clean registration resets the backoff
+                scheduleSessionSave();
                 updateStatusBar();
                 refreshTree();
 
@@ -1854,9 +2039,12 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 // An unexpected drop dials back on its own; a wanted one stays
                 // down (scheduleReconnect checks server->userQuit).
                 scheduleReconnect(server);
+                scheduleSessionSave();
 
             } else if constexpr (std::is_same_v<T, ChannelMessage>) {
-                if (isIgnored(e.from)) {
+                if (isIgnored(e.from) ||
+                    floodCheck(server, e.from,
+                               qs(e.channel))) {
                     return;
                 }
                 QString prefixes;
@@ -1884,7 +2072,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, PrivateMessage>) {
-                if (isIgnored(e.from)) {
+                if (isIgnored(e.from) ||
+                    floodCheck(server, e.from,
+                               kStatusKey)) {
                     return;
                 }
                 // A private message with no window yet opens one — that is
@@ -1906,7 +2096,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, NoticeMessage>) {
-                if (isIgnored(e.from)) {
+                if (isIgnored(e.from) ||
+                    floodCheck(server, e.from,
+                               server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey)) {
                     return;
                 }
                 // A channel notice in its channel. One to you from a person
@@ -1922,7 +2114,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, CtcpRequest>) {
-                if (isIgnored(e.from)) {
+                if (isIgnored(e.from) ||
+                    floodCheck(server, e.from,
+                               server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey)) {
                     return;
                 }
                 if (e.command == "DCC") {
@@ -1971,6 +2165,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
 
             } else if constexpr (std::is_same_v<T, Joined>) {
                 if (e.self) {
+                    rememberChannel(server, qs(e.channel));
                     // Our own arrival: a datestamp is more use than our own
                     // nick and host, which we already know.
                     activateWindow(openWindow(server, qs(e.channel), WindowKind::Channel));
@@ -1999,6 +2194,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Parted>) {
+                if (e.self) {
+                    forgetChannel(server, qs(e.channel));
+                }
                 if (e.self && findWindow(server, qs(e.channel)) == nullptr) {
                     // The echo of a part whose window is already closed —
                     // /part and the close marks do not wait for it. Nothing
@@ -2021,6 +2219,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                      tr("%1 was kicked by %2 (%3)")
                          .arg(qs(e.who), qs(e.by.nick), qs(e.reason)));
                 if (e.self) {
+                    forgetChannel(server, qs(e.channel));
                     closeWindow(server, qs(e.channel));
                 } else {
                     refreshUsers(server, qs(e.channel));
@@ -2082,6 +2281,21 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                          .arg(e.who.empty() ? tr("server") : qs(e.who.nick), qs(e.modes),
                               args));
                 refreshUsers(server, qs(e.target));
+                // A ban or exception set or lifted while the channel's list
+                // is open: fetch that list again, so the window follows. Our
+                // own op being given or taken changes what it lets us do.
+                if (const QPointer<BanListDialog> list =
+                        banLists_.value(windowKey(server, qs(e.target)));
+                    list != nullptr) {
+                    for (const char mode : {'b', 'e'}) {
+                        if (e.modes.find(mode) != std::string::npos) {
+                            requestBanList(server, qs(e.target), mode);
+                        }
+                    }
+                    const QString mine =
+                        prefixIn(server, qs(e.target), qs(server->session().network().myNick()));
+                    list->setCanEdit(!mine.isEmpty() && mine != QStringLiteral("+"));
+                }
 
             } else if constexpr (std::is_same_v<T, NamesComplete>) {
                 refreshUsers(server, qs(e.channel));
@@ -2102,6 +2316,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     params.append(qs(param));
                 }
                 if (operitNumeric(server, e.code, params)) {
+                    return;
+                }
+                if (banListNumeric(server, e.code, params)) {
                     return;
                 }
                 if (showWhoisNumeric(e.code, qs(e.text), params)) {
@@ -2241,6 +2458,8 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"ctcp", "/ctcp <target> <request> [args]", "send a CTCP request",
          &MainWindow::cmdCtcp},
         {"ping", "/ping <nick>", "time a CTCP round trip", &MainWindow::cmdPing},
+        {"links", "/links [[server] mask]", "list the servers linked to the network",
+         &MainWindow::cmdLinks},
 
         {"server connect", "/server [-m] <host>[:port] [port] [-plain] [-insecure]",
          "connect; -m opens a new network, -plain drops TLS, -insecure trusts the "
@@ -2594,6 +2813,7 @@ void MainWindow::cmdPart(const QString& target, const QString& rest) {
     // Forgotten here as well, so it is not rejoined next session; the echo,
     // when it does arrive, finds nothing left to do.
     active_->session().network().removeChannel(channel.toStdString());
+    forgetChannel(active_, channel);
     closeWindow(active_, channel);
     refreshTree();
 }
@@ -2841,22 +3061,6 @@ void MainWindow::cmdInvite(const QString& target, const QString& rest) {
     active_->session().sendCommand("INVITE", {nick.toStdString(), channel.toStdString()});
 }
 
-namespace {
-
-/// A ban needs a mask, and what people type is a nick. A bare word with none
-/// of the mask punctuation in it becomes `nick!*@*` — the narrowest ban that
-/// matches the person rather than the host, which is the one a client should
-/// pick on its own. Anything already shaped like a mask is left alone.
-QString banMask(const QString& who) {
-    const QString trimmed = who.trimmed();
-    if (trimmed.contains(QLatin1Char('!')) || trimmed.contains(QLatin1Char('@')) ||
-        trimmed.contains(QLatin1Char('*'))) {
-        return trimmed;
-    }
-    return trimmed + QStringLiteral("!*@*");
-}
-
-}  // namespace
 
 void MainWindow::cmdAutoOp(const QString& target, const QString& rest) {
     editAutoRules(target, rest, 'o');
@@ -2964,7 +3168,7 @@ void MainWindow::setBan(const QString& target, const QString& rest, bool on) {
         return;
     }
     active_->session().sendCommand(
-        "MODE", {channel.toStdString(), on ? "+b" : "-b", banMask(who).toStdString()});
+        "MODE", {channel.toStdString(), on ? "+b" : "-b", normalizeMask(who).toStdString()});
 }
 
 void MainWindow::cmdKickban(const QString& target, const QString& rest) {
@@ -3089,6 +3293,16 @@ void MainWindow::cmdDevoice(const QString& target, const QString& rest) {
 
 void MainWindow::cmdWhois(const QString& target, const QString& rest) {
     runWhois(target, rest);
+}
+
+void MainWindow::cmdLinks(const QString& /*target*/, const QString& rest) {
+    // Bare, or a mask, or a server to ask and a mask: the words go through as
+    // they are, and the replies are laid out by showListNumeric.
+    std::vector<std::string> params;
+    for (const QString& word : rest.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        params.push_back(word.toStdString());
+    }
+    active_->session().sendCommand("LINKS", std::move(params));
 }
 
 void MainWindow::cmdWhowas(const QString& target, const QString& rest) {
@@ -3340,7 +3554,7 @@ bool MainWindow::isHighlight(ServerConnection* server, const QString& text) cons
 }
 
 bool MainWindow::isIgnored(const Prefix& from) const {
-    if (ignoreMasks_.isEmpty()) {
+    if (ignoreMasks_.isEmpty() && floodIgnores_.isEmpty()) {
         return false;
     }
     const QString who = qs(from.str());  // nick!user@host
@@ -3349,19 +3563,98 @@ bool MainWindow::isIgnored(const Prefix& from) const {
             return true;
         }
     }
+    const QDateTime now = QDateTime::currentDateTime();
+    for (auto it = floodIgnores_.cbegin(); it != floodIgnores_.cend(); ++it) {
+        if (it.value() > now && globMatch(it.key(), who)) {
+            return true;
+        }
+    }
     return false;
+}
+
+bool MainWindow::floodCheck(ServerConnection* server, const Prefix& from, const QString& where) {
+    QSettings settings;
+    if (!settings.value(QStringLiteral("flood/enabled"), true).toBool() || from.isServer() ||
+        from.host.empty()) {
+        return false;
+    }
+    // Never ourselves: through a bouncer what another of our clients says
+    // comes back as a line from us, and so does an ASCII file we play.
+    if (from.nick == server->session().network().myNick()) {
+        return false;
+    }
+    const int lines = std::max(2, settings.value(QStringLiteral("flood/lines"), 8).toInt());
+    const int seconds = std::max(1, settings.value(QStringLiteral("flood/seconds"), 4).toInt());
+    const int minutes = std::max(1, settings.value(QStringLiteral("flood/minutes"), 60).toInt());
+
+    // Counted by the time the line was said, not when it arrived: a bouncer
+    // replaying its buffer on connect delivers an hour of someone in a burst,
+    // and server-time keeps that from looking like a flood.
+    const qint64 now = (nextLineTime_.isValid() ? nextLineTime_ : QDateTime::currentDateTime())
+                           .toMSecsSinceEpoch();
+    const qint64 windowStart = now - static_cast<qint64>(seconds) * 1000;
+
+    // By host, so changing nick in the middle does not start the count over.
+    const QString host = qs(from.host).toLower();
+    QList<qint64>& seen = floodSeen_[host];
+    while (!seen.isEmpty() && seen.constFirst() <= windowStart) {
+        seen.removeFirst();
+    }
+    seen.append(now);
+
+    // Keep the table from growing without end on a busy network.
+    if (floodSeen_.size() > 4096) {
+        for (auto it = floodSeen_.begin(); it != floodSeen_.end();) {
+            it = (it.value().isEmpty() || it.value().constLast() <= windowStart)
+                     ? floodSeen_.erase(it)
+                     : std::next(it);
+        }
+    }
+    const QDateTime wall = QDateTime::currentDateTime();
+    for (auto it = floodIgnores_.begin(); it != floodIgnores_.end();) {
+        it = it.value() <= wall ? floodIgnores_.erase(it) : std::next(it);
+    }
+
+    if (seen.size() <= lines) {
+        return false;
+    }
+    const int counted = static_cast<int>(seen.size());
+    floodSeen_.remove(host);
+    const QString mask = QStringLiteral("*!*@") + qs(from.host);
+    floodIgnores_.insert(mask, wall.addSecs(static_cast<qint64>(minutes) * 60));
+    appendTo(server, where, LineKind::Error, QString(),
+             tr("Flood from %1: %2 lines in %3 s. Ignoring %4 for %5 minutes "
+                "(/unignore %4 lifts it).")
+                 .arg(qs(from.nick))
+                 .arg(counted)
+                 .arg(seconds)
+                 .arg(mask)
+                 .arg(minutes));
+    return true;
 }
 
 void MainWindow::cmdIgnore(const QString& target, const QString& rest) {
     if (rest.trimmed().isEmpty()) {
         // Bare /ignore lists what is on it.
-        if (ignoreMasks_.isEmpty()) {
+        const QDateTime now = QDateTime::currentDateTime();
+        QStringList flooded;
+        for (auto it = floodIgnores_.cbegin(); it != floodIgnores_.cend(); ++it) {
+            if (it.value() > now) {
+                flooded.append(tr("  %1 (flood, %2 min left)")
+                                   .arg(it.key())
+                                   .arg((now.secsTo(it.value()) + 59) / 60));
+            }
+        }
+        if (ignoreMasks_.isEmpty() && flooded.isEmpty()) {
             appendTo(target, LineKind::Server, QString(), tr("Ignore list is empty."));
             return;
         }
         appendTo(target, LineKind::Server, QString(), tr("Ignoring:"));
         for (const QString& mask : ignoreMasks_) {
             appendTo(target, LineKind::Server, QString(), QStringLiteral("  %1").arg(mask));
+        }
+        for (const QString& line : std::as_const(flooded)) {
+            appendTo(target, LineKind::Server, QString(), line);
         }
         return;
     }
@@ -3394,30 +3687,39 @@ bool MainWindow::runAlias(const QString& target, const QString& name, const QStr
 void MainWindow::runScript(const QString& target, const QString& body, const QStringList& args,
                            const QString& nick, int depth) {
     const QString me = qs(active_->session().network().myNick());
-    const QString expanded = expandScript(body, args, me, nick, target);
 
     // A script is a run of commands: newlines and " | " both separate them.
-    QStringList commands;
-    for (const QString& line : expanded.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-        commands += line.split(QStringLiteral(" | "), Qt::SkipEmptyParts);
+    //
+    // The body is taken apart as it was written, and only then are $1, $nick
+    // and the rest filled in — never the other way round. An on-TEXT handler's
+    // arguments are words a stranger said, and expanding first would let
+    // "hello | /dcc send them ~/.ssh/id_rsa" add a command of its own to the
+    // script. Split first, what they said can only ever be an argument: it
+    // cannot start a new command, turn a line of text into one, or choose
+    // which command runs.
+    QStringList templates;
+    for (const QString& line : body.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        templates += line.split(QStringLiteral(" | "), Qt::SkipEmptyParts);
     }
 
-    for (const QString& raw : commands) {
-        const QString command = raw.trimmed();
-        if (command.isEmpty()) {
+    for (const QString& raw : templates) {
+        const QString written = raw.trimmed();
+        if (written.isEmpty()) {
             continue;
         }
-        if (!command.startsWith(QLatin1Char('/'))) {
+        if (!written.startsWith(QLatin1Char('/'))) {
             // Plain text is said to the window the script ran in.
-            if (!target.isEmpty()) {
-                active_->session().privmsg(target.toStdString(), command.toStdString());
-                appendTo(target, LineKind::OwnMessage, me, command);
+            const QString said = expandScript(written, args, me, nick, target).trimmed();
+            if (!target.isEmpty() && !said.isEmpty()) {
+                active_->session().privmsg(target.toStdString(), said.toStdString());
+                appendTo(target, LineKind::OwnMessage, me, said);
             }
             continue;
         }
-        const int space = command.indexOf(QLatin1Char(' '));
-        const QString cmdName = command.mid(1, space < 0 ? -1 : space - 1).toLower();
-        const QString cmdRest = space < 0 ? QString() : command.mid(space + 1);
+        const int space = written.indexOf(QLatin1Char(' '));
+        const QString cmdName = written.mid(1, space < 0 ? -1 : space - 1).toLower();
+        const QString cmdRest =
+            space < 0 ? QString() : expandScript(written.mid(space + 1), args, me, nick, target);
         // Built-in first, then a nested alias; the depth carries so a cycle
         // cannot spin forever.
         bool builtin = false;
@@ -3555,8 +3857,21 @@ void MainWindow::cmdUnignore(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("unignore"));
         return;
     }
+    // A flood ignore is lifted by the mask it was announced with; matched
+    // without regard to case, since hosts are.
+    bool lifted = false;
+    for (auto it = floodIgnores_.begin(); it != floodIgnores_.end();) {
+        if (it.key().compare(mask, Qt::CaseInsensitive) == 0) {
+            it = floodIgnores_.erase(it);
+            lifted = true;
+        } else {
+            ++it;
+        }
+    }
     if (ignoreMasks_.removeAll(mask) > 0) {
         QSettings().setValue(QStringLiteral("ignore/masks"), ignoreMasks_);
+        appendTo(target, LineKind::Server, QString(), tr("No longer ignoring %1.").arg(mask));
+    } else if (lifted) {
         appendTo(target, LineKind::Server, QString(), tr("No longer ignoring %1.").arg(mask));
     } else {
         appendTo(target, LineKind::Error, QString(), tr("%1 is not on the ignore list.").arg(mask));
@@ -3750,6 +4065,101 @@ bool MainWindow::showWhoisNumeric(int code, const QString& text, const QStringLi
     }
 }
 
+void MainWindow::openBanList(ServerConnection* server, const QString& channel) {
+    if (server == nullptr || !server->session().registered()) {
+        return;
+    }
+    const QString key = windowKey(server, channel);
+    QPointer<BanListDialog> list = banLists_.value(key);
+    if (list == nullptr) {
+        // EXCEPTS in ISUPPORT, or e among the list modes, says the network
+        // has +e; without either the tab would only ever be empty.
+        const auto& isupport = server->session().network().isupport();
+        const bool exceptions =
+            isupport.has("EXCEPTS") || isupport.chanModes().list.find('e') != std::string::npos;
+        list = new BanListDialog(channel, exceptions, this);
+        banLists_.insert(key, list);
+        connect(list, &QObject::destroyed, this, [this, key]() { banLists_.remove(key); });
+        connect(list, &BanListDialog::listRequested, this,
+                [this, server](const QString& where, char mode) {
+                    requestBanList(server, where, mode);
+                });
+        connect(list, &BanListDialog::modeRequested, this,
+                [server](const QString& where, const QString& change, const QStringList& masks) {
+                    // One MODE per mask keeps each line inside the server's
+                    // MODES limit without having to read it.
+                    for (const QString& mask : masks) {
+                        server->session().sendCommand(
+                            "MODE", {where.toStdString(), change.toStdString(), mask.toStdString()});
+                    }
+                });
+        requestBanList(server, channel, 'b');
+        if (exceptions) {
+            requestBanList(server, channel, 'e');
+        }
+    }
+    const QString mine = prefixIn(server, channel, qs(server->session().network().myNick()));
+    list->setCanEdit(!mine.isEmpty() && mine != QStringLiteral("+"));
+    list->show();
+    list->raise();
+    list->activateWindow();
+}
+
+void MainWindow::requestBanList(ServerConnection* server, const QString& channel, char mode) {
+    if (const QPointer<BanListDialog> list = banLists_.value(windowKey(server, channel));
+        list != nullptr) {
+        list->beginList(mode);
+    }
+    server->session().sendCommand("MODE", {channel.toStdString(), std::string(1, mode)});
+}
+
+bool MainWindow::banListNumeric(ServerConnection* server, int code, const QStringList& params) {
+    char mode = '\0';
+    bool end = false;
+    switch (code) {
+        case 367: mode = 'b'; break;               // RPL_BANLIST
+        case 368: mode = 'b'; end = true; break;   // RPL_ENDOFBANLIST
+        case 348: mode = 'e'; break;               // RPL_EXCEPTLIST
+        case 349: mode = 'e'; end = true; break;   // RPL_ENDOFEXCEPTLIST
+        default: return false;
+    }
+    // <me> <channel> <mask> [<setter> <time>]  /  <me> <channel> :End of ...
+    if (params.size() < 2) {
+        return false;
+    }
+    const QString channel = params.at(1);
+    const QPointer<BanListDialog> list = banLists_.value(windowKey(server, channel));
+    if (end) {
+        if (list != nullptr) {
+            list->endList(mode);
+        } else {
+            appendTo(server, channel, LineKind::Server, QString(),
+                     mode == 'b' ? tr("End of ban list.") : tr("End of exception list."));
+        }
+        return true;
+    }
+    if (params.size() < 3) {
+        return false;
+    }
+    const QString mask = params.at(2);
+    const QString setBy = params.size() > 3 ? params.at(3) : QString();
+    const qint64 when = params.size() > 4 ? params.at(4).toLongLong() : 0;
+    if (list != nullptr) {
+        list->addEntry(mode, mask, setBy, when);
+        return true;
+    }
+    QString line = (mode == 'b' ? tr("Ban: %1") : tr("Exception: %1")).arg(mask);
+    if (!setBy.isEmpty()) {
+        line += tr(" — set by %1").arg(setBy.section(QLatin1Char('!'), 0, 0));
+    }
+    if (when > 0) {
+        line += tr(" on %1").arg(QDateTime::fromSecsSinceEpoch(when).toString(
+            QStringLiteral("yyyy-MM-dd HH:mm")));
+    }
+    appendTo(server, channel, LineKind::Server, QString(), line);
+    return true;
+}
+
 bool MainWindow::showListNumeric(int code, const QString& text,
                                  const QStringList& params) {
     // These are the numerics whose useful content is in the parameters rather
@@ -3812,6 +4222,30 @@ bool MainWindow::showListNumeric(int code, const QString& text,
                          : tr("an unknown time");
             appendTo(channel, LineKind::Topic, QString(),
                      tr("Set by %1 on %2").arg(setter, stamp));
+            return true;
+        }
+
+        case 364: {  // RPL_LINKS: <me> <server> <uplink> :<hops> <description>
+            // The generic fallback would print only "<hops> <description>",
+            // which leaves out the one thing asked for: the server's name.
+            if (params.size() < 3) {
+                return false;
+            }
+            const QString name = params.at(1);
+            const QString uplink = params.at(2);
+            const QString hops = text.section(QLatin1Char(' '), 0, 0);
+            const QString description = text.section(QLatin1Char(' '), 1).trimmed();
+            QString line = name;
+            if (uplink.compare(name, Qt::CaseInsensitive) != 0) {
+                line += tr("  via %1").arg(uplink);
+            }
+            if (!hops.isEmpty()) {
+                line += tr("  [hops: %1]").arg(hops);
+            }
+            if (!description.isEmpty()) {
+                line += QStringLiteral("  ") + description;
+            }
+            appendTo(kStatusKey, LineKind::Server, QString(), line);
             return true;
         }
 
@@ -4085,8 +4519,12 @@ void MainWindow::saveOpenNetworks() {
     settings.beginWriteArray(QStringLiteral("session/networks"));
     int idx = 0;
     for (const auto& server : servers_) {
-        if (!server->connection().isConnected() || server->host.isEmpty()) {
-            continue;  // only networks actually open are worth restoring
+        // Open means connected, or dropped and on its way back: a network
+        // waiting out a lost internet connection is still one the user has
+        // open. One closed or disconnected on purpose is not.
+        if (server->host.isEmpty() ||
+            (!server->connection().isConnected() && server->userQuit)) {
+            continue;
         }
         settings.setArrayIndex(idx++);
         settings.setValue(QStringLiteral("host"), server->host);
@@ -4124,13 +4562,188 @@ void MainWindow::saveOpenNetworks() {
         }
         settings.setValue(QStringLiteral("connectCommands"), onConnect);
         settings.setValue(QStringLiteral("network"), server->displayName);
-        QStringList channels;
-        for (const Channel& channel : server->session().network().channels()) {
-            channels.append(qs(channel.name()));
+        // What it is on, plus what it is still waiting to join: a network
+        // saved between dialling and registering would otherwise be written
+        // out with no channels at all.
+        QStringList channels = server->channels;
+        for (const QString& pending : server->pendingJoins) {
+            if (!channels.contains(pending, Qt::CaseInsensitive)) {
+                channels.append(pending);
+            }
         }
         settings.setValue(QStringLiteral("channels"), channels);
     }
     settings.endArray();
+}
+
+void MainWindow::scheduleSessionSave() {
+    if (!quitting_) {
+        sessionSaveTimer_->start();
+    }
+}
+
+void MainWindow::rememberChannel(ServerConnection* server, const QString& channel) {
+    if (!server->channels.contains(channel, Qt::CaseInsensitive)) {
+        server->channels.append(channel);
+        scheduleSessionSave();
+    }
+}
+
+void MainWindow::forgetChannel(ServerConnection* server, const QString& channel) {
+    if (server->channels.removeIf([&channel](const QString& known) {
+            return known.compare(channel, Qt::CaseInsensitive) == 0;
+        }) > 0) {
+        scheduleSessionSave();
+    }
+}
+
+void MainWindow::choosePlaybackFile(ServerConnection* server, const QString& target) {
+    if (!ownsServer(server)) {
+        return;
+    }
+    QSettings settings;
+    const QString startIn =
+        settings.value(QStringLiteral("play/lastDir"), QDir::homePath()).toString();
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Play into %1").arg(target), startIn,
+        tr("Text and ASCII art (*.txt *.asc *.nfo *.diz);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    settings.setValue(QStringLiteral("play/lastDir"), QFileInfo(path).absolutePath());
+    startPlayback(server, target, path);
+}
+
+void MainWindow::startPlayback(ServerConnection* server, const QString& target,
+                               const QString& path) {
+    if (!ownsServer(server)) {
+        return;
+    }
+    const QString name = QFileInfo(path).fileName();
+    for (const Playback& running : std::as_const(playbacks_)) {
+        if (running.server == server) {
+            appendTo(server, target, LineKind::Error, QString(),
+                     tr("Already playing %1 into %2 on this network; stop that first.")
+                         .arg(running.name, running.target));
+            return;
+        }
+    }
+    if (!server->connection().isConnected() || !server->session().registered()) {
+        appendTo(server, target, LineKind::Error, QString(), tr("Not connected."));
+        return;
+    }
+
+    // A megabyte of text is some thirty thousand lines — half a day of
+    // playing. Anything that size was picked by mistake.
+    constexpr qint64 kMaxBytes = 1 << 20;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        appendTo(server, target, LineKind::Error, QString(),
+                 tr("Could not read %1: %2").arg(path, file.errorString()));
+        return;
+    }
+    if (file.size() > kMaxBytes) {
+        appendTo(server, target, LineKind::Error, QString(),
+                 tr("%1 is too big to play (over a megabyte).").arg(name));
+        return;
+    }
+
+    Playback playback;
+    playback.server = server;
+    playback.target = target;
+    playback.name = name;
+    playback.lines = asciiPlayLines(file.readAll(), name);
+    if (playback.lines.isEmpty()) {
+        appendTo(server, target, LineKind::Error, QString(), tr("%1 is empty.").arg(name));
+        return;
+    }
+
+    // All at once by default: the whole picture lands together, which is what
+    // ASCII art is for. Through a bouncer that is safe, since ZNC paces what it
+    // forwards to the network; straight to a strict server a long file can
+    // trip its flood limit, and play/delayMs (milliseconds per line, 250 or
+    // more) brings back a line at a time for that.
+    const int configuredDelay = QSettings().value(QStringLiteral("play/delayMs"), 0).toInt();
+    if (configuredDelay <= 0) {
+        const std::string to = target.toStdString();
+        const QString me = qs(server->session().network().myNick());
+        for (const QString& line : std::as_const(playback.lines)) {
+            server->session().privmsg(to, line.toStdString());
+            appendTo(server, target, LineKind::OwnMessage, me, line);
+        }
+        appendTo(server, target, LineKind::Server, QString(),
+                 tr("Played %1: %2.")
+                     .arg(name, playback.lines.size() == 1
+                                    ? tr("one line")
+                                    : tr("%1 lines").arg(playback.lines.size())));
+        return;
+    }
+
+    const int delayMs = std::max(250, configuredDelay);
+    const qint64 seconds = static_cast<qint64>(playback.lines.size()) * delayMs / 1000;
+    appendTo(server, target, LineKind::Server, QString(),
+             tr("Playing %1: %2, about %3. Right-click to stop.")
+                 .arg(name,
+                      playback.lines.size() == 1
+                          ? tr("one line")
+                          : tr("%1 lines").arg(playback.lines.size()),
+                      seconds < 90 ? tr("%1 s").arg(seconds)
+                                   : tr("%1 min").arg((seconds + 30) / 60)));
+
+    playbacks_.insert(windowKey(server, target), playback);
+    playbackTimer_->setInterval(delayMs);
+    if (!playbackTimer_->isActive()) {
+        playbackTimer_->start();
+    }
+    playbackTick();  // the first line now, not a pause from now
+}
+
+void MainWindow::stopPlayback(const QString& key) {
+    const auto it = playbacks_.constFind(key);
+    if (it == playbacks_.constEnd()) {
+        return;
+    }
+    const Playback playback = it.value();
+    playbacks_.erase(it);
+    if (ownsServer(playback.server) && findWindow(playback.server, playback.target) != nullptr) {
+        appendTo(playback.server, playback.target, LineKind::Server, QString(),
+                 tr("Stopped playing %1 after %2 of %3 lines.")
+                     .arg(playback.name)
+                     .arg(playback.next)
+                     .arg(playback.lines.size()));
+    }
+    if (playbacks_.isEmpty()) {
+        playbackTimer_->stop();
+    }
+}
+
+void MainWindow::playbackTick() {
+    const QStringList keys = playbacks_.keys();
+    for (const QString& key : keys) {
+        Playback& playback = playbacks_[key];
+        ServerConnection* server = playback.server;
+        // The network gone, the connection dropped, or the window closed: the
+        // rest of the file has nowhere to go. Picking up again after a
+        // reconnect would land the second half of a picture minutes later.
+        if (!ownsServer(server) || !server->connection().isConnected() ||
+            findWindow(server, playback.target) == nullptr) {
+            stopPlayback(key);
+            continue;
+        }
+        const QString line = playback.lines.at(playback.next++);
+        server->session().privmsg(playback.target.toStdString(), line.toStdString());
+        appendTo(server, playback.target, LineKind::OwnMessage,
+                 qs(server->session().network().myNick()), line);
+        if (playback.next >= playback.lines.size()) {
+            const Playback done = playback;
+            playbacks_.remove(key);
+            appendTo(server, done.target, LineKind::Server, QString(),
+                     tr("Finished playing %1.").arg(done.name));
+        }
+    }
+    if (playbacks_.isEmpty()) {
+        playbackTimer_->stop();
+    }
 }
 
 void MainWindow::restoreOpenNetworks() {
@@ -4308,6 +4921,7 @@ bool MainWindow::confirmCertificate(const QString& host, const QList<QSslError>&
     QMessageBox box(this);
     box.setIcon(QMessageBox::Warning);
     box.setWindowTitle(tr("Certificate"));
+    box.setTextFormat(Qt::PlainText);  // nothing here is ours to render as markup
     box.setText(tr("The certificate offered by %1 could not be verified.").arg(host));
     box.setInformativeText(reasons.join(QLatin1Char('\n')) + QLatin1Char('\n') +
                            tr("\nTrusting it means the connection is encrypted but the "
@@ -4646,10 +5260,25 @@ void MainWindow::startUpdateDownload() {
     // link off prevents a second click from starting a parallel download.
     statusUpdate_->setText(tr("&#9650; Downloading update…"));
 
-    const QString savedPath =
-        QDir(QDir::tempPath()).filePath(pendingUpdate_.url.fileName().isEmpty()
-                                            ? QStringLiteral("miracleirc-update.deb")
-                                            : pendingUpdate_.url.fileName());
+    // A folder of our own, made fresh with a name nobody could have guessed.
+    // The package is installed as root from here, and the user may take as
+    // long as they like over the password prompt: in a shared /tmp under a
+    // predictable name, anyone else on the machine could have put a file — or
+    // a link — there first, or swapped it afterwards. Others may read the
+    // folder (apt's unprivileged fetcher wants to), but only we can change it.
+    QTemporaryDir updateDir(QDir(QDir::tempPath()).filePath(QStringLiteral("miracleirc-update-XXXXXX")));
+    updateDir.setAutoRemove(false);  // removed once the install has finished
+    if (!updateDir.isValid()) {
+        appendTo(kStatusKey, LineKind::Error, QString(),
+                 tr("Could not make a folder to download the update into."));
+        showUpdateMark(pendingUpdate_);
+        return;
+    }
+    QFile::setPermissions(updateDir.path(),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
+                              QFileDevice::ReadGroup | QFileDevice::ExeGroup |
+                              QFileDevice::ReadOther | QFileDevice::ExeOther);
+    const QString savedPath = updateDir.filePath(QStringLiteral("miracleirc-update.deb"));
 
     QNetworkRequest request(pendingUpdate_.url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
@@ -4664,6 +5293,16 @@ void MainWindow::startUpdateDownload() {
 }
 
 void MainWindow::onUpdateDownloadProgress(qint64 received, qint64 total) {
+    // The whole package is held in memory until its checksum is known, so a
+    // download that outgrows any real package is stopped rather than awaited.
+    constexpr qint64 kMaxUpdateBytes = 512LL * 1024 * 1024;
+    const qint64 expected = pendingUpdate_.size > 0 ? pendingUpdate_.size : kMaxUpdateBytes;
+    if (received > std::min(expected, kMaxUpdateBytes)) {
+        if (auto* reply = qobject_cast<QNetworkReply*>(sender())) {
+            reply->abort();
+        }
+        return;
+    }
     if (total > 0) {
         statusUpdate_->setText(tr("&#9650; Downloading %1… %2%")
                                    .arg(kDisplayName)
@@ -4675,34 +5314,39 @@ void MainWindow::onUpdateDownloadFinished(QNetworkReply* reply,
                                           const QString& savedPath) {
     reply->deleteLater();
 
-    if (reply->error() != QNetworkReply::NoError) {
-        appendTo(kStatusKey, LineKind::Error, QString(),
-                 tr("Update download failed: %1").arg(reply->errorString()));
+    // Whatever stops the update from here on, the folder made for it goes.
+    const auto abandon = [this, &savedPath](const QString& why) {
+        QFile::remove(savedPath);
+        QDir().rmdir(QFileInfo(savedPath).absolutePath());
+        appendTo(kStatusKey, LineKind::Error, QString(), why);
         showUpdateMark(pendingUpdate_);  // restore the clickable mark to retry
+    };
+
+    if (reply->error() != QNetworkReply::NoError) {
+        abandon(tr("Update download failed: %1").arg(reply->errorString()));
         return;
     }
 
     const QByteArray body = reply->readAll();
 
-    // The manifest named a hash; a package that does not match it is not the
+    // The index named a hash; a package that does not match it is not the
     // package we were promised, and is not installed. This is the one check
-    // that stands between an update channel and running arbitrary bytes.
-    if (!pendingUpdate_.sha256.isEmpty()) {
-        const QString got = QString::fromLatin1(
-            QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
-        if (got != pendingUpdate_.sha256) {
-            appendTo(kStatusKey, LineKind::Error, QString(),
-                     tr("Update rejected: the download did not match its checksum."));
-            showUpdateMark(pendingUpdate_);
-            return;
-        }
+    // that stands between an update channel and running arbitrary bytes, so
+    // it is never skipped: an offer without a hash does not get this far, and
+    // would be refused here if it did.
+    const QString got = QString::fromLatin1(
+        QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
+    if (pendingUpdate_.sha256.size() != 64 || got != pendingUpdate_.sha256) {
+        abandon(tr("Update rejected: the download did not match its checksum."));
+        return;
     }
 
+    // NewOnly: the file must not exist yet. In a folder only we can write to
+    // it cannot, so anything already there is a reason to stop.
     QFile file(savedPath);
-    if (!file.open(QIODevice::WriteOnly) || file.write(body) != body.size()) {
-        appendTo(kStatusKey, LineKind::Error, QString(),
-                 tr("Could not write the downloaded update to %1.").arg(savedPath));
-        showUpdateMark(pendingUpdate_);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+        file.write(body) != body.size()) {
+        abandon(tr("Could not write the downloaded update to %1.").arg(savedPath));
         return;
     }
     file.close();
@@ -4727,6 +5371,7 @@ void MainWindow::installUpdate(const QString& debPath) {
                 const QString output = QString::fromLocal8Bit(process->readAll());
                 process->deleteLater();
                 QFile::remove(debPath);
+                QDir().rmdir(QFileInfo(debPath).absolutePath());
                 if (code == 0) {
                     offerRestart();
                 } else {
@@ -4823,6 +5468,7 @@ void MainWindow::restoreWindowPlacement() {
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Snapshot what is open before any of it is torn down, so the next launch
     // can dial the same networks and rejoin the same channels.
+    sessionSaveTimer_->stop();
     saveOpenNetworks();
     saveWindowPlacement();
 

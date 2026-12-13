@@ -282,6 +282,15 @@ TEST(a_bare_prefix_character_is_not_a_channel) {
     CHECK_EQ(matches("#"), Texts{});
 }
 
+TEST(a_run_of_symbols_is_not_a_channel) {
+    // ASCII art and dividers, not channels.
+    CHECK_EQ(matches("....#####....."), Texts{});
+    CHECK_EQ(matches("#!#!#! ---"), Texts{});
+    // A letter or a digit anywhere is enough.
+    CHECK_EQ(matches("join #c++"), Texts{"#c++"});
+    CHECK_EQ(matches("#1"), Texts{"#1"});
+}
+
 TEST(a_prefix_glued_to_the_back_of_a_word_is_not_a_channel) {
     // "C#" is a language and "abc#def" is one token; neither is a channel.
     CHECK_EQ(matches("I write C# daily"), Texts{});

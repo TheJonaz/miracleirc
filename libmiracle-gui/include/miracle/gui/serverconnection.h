@@ -80,6 +80,12 @@ public:
     /// single shared list would let the first to register swallow them all.
     QStringList pendingJoins;
 
+    /// The channels this network is on, as far as the user is concerned —
+    /// added by our own JOIN, removed by our own PART or KICK, and, unlike the
+    /// session's channel list, kept through a dropped connection. It is what a
+    /// reconnect rejoins and what the saved session records.
+    QStringList channels;
+
     /// Commands to run once this network finishes registering — the server
     /// list's "perform", e.g. identifying to services. Run after the joins.
     QStringList perform;

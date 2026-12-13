@@ -52,6 +52,7 @@ private:
     void finish(Transfer* transfer, const QString& outcome);
 
     QWidget* parent_ = nullptr;
+    bool asking_ = false;  ///< An incoming offer is on screen, awaiting an answer.
     Sender sender_;
     LocalAddress localAddress_;
 };

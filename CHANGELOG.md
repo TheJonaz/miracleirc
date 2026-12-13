@@ -13,8 +13,65 @@ to `0.1.0`.
 
 Working towards 0.9.0.
 
+### Security
+
+A review of everything the client does with what arrives from the network,
+ahead of the first public release. [SECURITY.md](SECURITY.md) says what the
+client assumes and how to report a problem.
+
+- **What somebody says can no longer run as a command.** An `/on TEXT`
+  handler filled in `$1`, `$nick` and the rest *before* it was split into
+  commands, so a line such as `hello | /quit` — or `| /dcc send them
+  ~/.ssh/id_rsa` — said by anyone a handler matched was carried out as part of
+  the script. Scripts and aliases are now taken apart as they were written,
+  and what was said is only ever an argument.
+- **Outgoing lines cannot carry a line break.** A carriage return inside a
+  CTCP PING token was echoed straight back, and on a server that ends a line
+  at a bare CR the rest of the token ran as a command from us. CR, LF and NUL
+  are removed from everything sent.
+- **Automatic CTCP replies are rationed** — four at once, then one every two
+  seconds — and a PING token is echoed only up to 64 bytes. A burst of
+  requests could previously have the server drop the client for flooding.
+- **DCC**: a transfer that ended while another dialog was open could touch
+  memory already freed; offers pointing at port 0, a port below 1024 or
+  address 0 are refused; one offer is asked about at a time instead of a
+  dialog each; the question is plain text, so a file name cannot dress it up;
+  and no more is written than the size that was accepted.
+- **The updater** downloads into a private folder instead of a predictable
+  name in `/tmp`, where another user of the machine could have swapped the
+  package before it was installed as root. It now refuses an update address
+  that is not https, a package on a different host than the index, and an
+  index with no SHA-256 — which used to be installed unchecked.
+- **The link a media host answers with** must be an http(s) address; anything
+  else could have been run as a command when "send at once" was on.
+- **Desktop notifications** escape markup, so a message cannot put a link or
+  a remote image into the popup.
+- **The settings file is readable by its owner only.** It holds server, SASL
+  and oper passwords in plain text and was created world-readable; it is
+  closed on every start, so a file from an older build is put right too.
+- **Logs** are created readable by their owner only, and a log cannot be
+  named `.` or `..`.
+- The autostart entry quotes the path it starts; the Android app is excluded
+  from backups, since its settings hold passwords; the binaries are built
+  position-independent with stack protectors, hardened libstdc++ assertions
+  and full RELRO (`MIRACLE_HARDENING`, on by default).
+
 ### Added
 
+- **A Transparent theme**, under Settings → Themes and as `--transparent`:
+  every panel is smoked glass over the desktop, at most 55% solid, with
+  near-white text and bright per-nick colours that stay legible over any
+  wallpaper. The transparency sliders still work beneath it; a slider set
+  lower than 55% wins.
+- **Play a text file into a channel.** Right-click a channel's or query's
+  scrollback and pick *Play Text File…*: ASCII art and all, sent in one go so
+  the picture lands whole. Through a bouncer that is safe, since ZNC paces it
+  to the network; for a strict server, `play/delayMs` in the config sends a
+  line at a time instead (250 ms or more), and the same menu then stops it.
+  UTF-8 is read as UTF-8, `.nfo` and `.diz` as code page 437, anything else
+  as Latin-1.
+- **`/links`** lists the servers linked to the network, each with what it is
+  linked through, its hop count and its description.
 - **FreeBSD.** `packaging/freebsd/install.sh` builds and installs the client
   from a source tarball on the CDN, made by
   `packaging/make-source-tarball.sh`, and can update or uninstall it. On
@@ -289,6 +346,29 @@ Working towards 0.9.0.
   include paths, CMake targets and binaries.
 
 ### Fixed
+
+- **ASCII art was underlined as channel links.** Any run starting with `#`
+  — `#####.....` in a picture, a `#!#!` divider — was taken for a channel.
+  A channel name now needs a letter or digit in it; `#c++` and `#1` still
+  link.
+- **Someone who joined turned up at the bottom of the member list**, out of
+  order until the next `/names`, and a nick change left the person where the
+  old name had sorted. Both now take their place in the order.
+- **A connection that had gone dead stayed "connected"** until you typed
+  something. When the network disappears without the server closing the
+  connection (wifi gone, router rebooted), the client now notices: after 60 s
+  with nothing received it sends a PING, and if nothing comes back within
+  30 s it gives up on the connection and reconnects. After a reconnect it
+  rejoins the channels that were open.
+- **A channel you had left came back on the next start**, most noticeably
+  through a bouncer. The list of networks and channels to restore was only
+  written when the client closed cleanly. It is now written every time you
+  join, part or get kicked, so a client that is killed or crashes no longer
+  brings back a list from days ago.
+- **`/ban *amelia@host` set `amelia!*@host`.** The server filled in the
+  missing nick part itself and got it wrong. The client now completes the
+  mask (`*!*amelia@host`; a `nick!user` gets `@*`), and `/ignore` and
+  `/autoop` do the same.
 
 - The topic bar above a channel showed colour and bold codes as boxes. It
   now shows the plain text, and the topic editor still gets the codes.

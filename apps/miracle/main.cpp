@@ -2,7 +2,10 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFile>
+#include <QFileInfo>
 #include <QIcon>
+#include <QSettings>
 #include <QStyleFactory>
 
 #include <utility>
@@ -27,6 +30,21 @@ int main(int argc, char** argv) {
     // Names the .desktop file so the shell can match the window to the
     // installed icon instead of falling back to a generic one.
     QGuiApplication::setDesktopFileName(QStringLiteral("miracleirc"));
+
+    // The settings file holds server, SASL and oper passwords in plain text,
+    // and Qt creates it with whatever the umask allows — readable by everyone
+    // on the machine, usually. It is closed to all but its owner before
+    // anything is written to it, and again on every start, so a file made by
+    // an older build is put right too. Later writes keep the permissions.
+    {
+        QSettings settings;
+        if (!QFileInfo::exists(settings.fileName())) {
+            settings.setValue(QStringLiteral("security/created"), true);
+            settings.sync();
+        }
+        QFile::setPermissions(settings.fileName(),
+                              QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
 
     QIcon icon;
     for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
@@ -57,6 +75,8 @@ int main(int argc, char** argv) {
                                         QStringLiteral("Start with the mIRC theme."));
     const QCommandLineOption northernOption(QStringLiteral("northern"),
                                             QStringLiteral("Start with the NorthernIRC theme."));
+    const QCommandLineOption transparentOption(QStringLiteral("transparent"),
+                                               QStringLiteral("Start with the Transparent theme."));
 
     parser.addOption(portOption);
     parser.addOption(nickOption);
@@ -66,6 +86,7 @@ int main(int argc, char** argv) {
     parser.addOption(lightOption);
     parser.addOption(mircOption);
     parser.addOption(northernOption);
+    parser.addOption(transparentOption);
     parser.process(app);
 
     miracle::SessionConfig config;
@@ -95,6 +116,9 @@ int main(int argc, char** argv) {
     }
     if (parser.isSet(northernOption)) {
         window.applyThemeNamed(QStringLiteral("northern"));
+    }
+    if (parser.isSet(transparentOption)) {
+        window.applyThemeNamed(QStringLiteral("transparent"));
     }
     if (!parser.value(channelOption).isEmpty()) {
         window.autoJoin(parser.value(channelOption));

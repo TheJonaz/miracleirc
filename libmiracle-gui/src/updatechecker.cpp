@@ -6,6 +6,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 
 #include <array>
 
@@ -125,6 +126,24 @@ int compareVersions(const ParsedVersion& a, const ParsedVersion& b) {
     return 0;
 }
 
+/// Whether a URL may carry an update. The package it leads to is installed
+/// as root, and the only thing vouching for it is the connection it came
+/// over, so that connection has to be TLS. Plain http is allowed to this
+/// machine alone, which is what a test of the update path needs.
+bool isSafeUpdateUrl(const QUrl& url) {
+    if (!url.isValid() || url.host().isEmpty()) {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QLatin1String("https")) {
+        return true;
+    }
+    const QString host = url.host().toLower();
+    return scheme == QLatin1String("http") &&
+           (host == QLatin1String("localhost") || host == QLatin1String("127.0.0.1") ||
+            host == QLatin1String("::1"));
+}
+
 }  // namespace
 
 UpdateChecker::UpdateChecker(QObject* parent)
@@ -146,6 +165,10 @@ void UpdateChecker::check(const QUrl& manifestUrl) {
     if (inFlight_ || !manifestUrl.isValid()) {
         return;
     }
+    if (!isSafeUpdateUrl(manifestUrl)) {
+        emit checkFailed(tr("The update address is not https, so it is not used."));
+        return;
+    }
     inFlight_ = true;
 
     QNetworkRequest request(manifestUrl);
@@ -158,7 +181,7 @@ void UpdateChecker::check(const QUrl& manifestUrl) {
 
     const QString source = manifestUrl.toString();
     QNetworkReply* reply = net_->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, source]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, source, manifestUrl]() {
         reply->deleteLater();
         inFlight_ = false;
 
@@ -172,6 +195,20 @@ void UpdateChecker::check(const QUrl& manifestUrl) {
             // No miracleirc stanza, or one without a version or filename — not
             // an error the user needs to see, just nothing to offer.
             emit upToDate();
+            return;
+        }
+
+        // An offer is only passed on when it can be checked and comes from
+        // where the index did: a download address on the same host, over a
+        // connection as good as the one the index arrived on, and a SHA-256
+        // to hold the package to. An index without a checksum is not an
+        // update to install unverified; it is not an update.
+        static const QRegularExpression sha256Shape(QStringLiteral("^[0-9a-f]{64}$"));
+        if (!isSafeUpdateUrl(info.url) ||
+            info.url.host().compare(manifestUrl.host(), Qt::CaseInsensitive) != 0 ||
+            info.url.scheme() != manifestUrl.scheme() ||
+            !sha256Shape.match(info.sha256).hasMatch()) {
+            emit checkFailed(tr("The update index names a package that cannot be verified."));
             return;
         }
 

@@ -2,6 +2,7 @@
 
 #include "miracle/linkify.h"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 
@@ -268,6 +269,15 @@ std::optional<Link> matchChannel(std::string_view text, std::size_t at,
     }
     // A lone '#' is punctuation — "issue #" or the start of "# 5".
     if (end == at + 1) {
+        return std::nullopt;
+    }
+    // Nor is a run of symbols: "#####....." in a piece of ASCII art, or a
+    // "#!" divider. A name needs a letter or digit somewhere — bytes >= 0x80
+    // count, so a channel named in another script is still found.
+    const std::string_view name = text.substr(at + 1, end - at - 1);
+    if (std::none_of(name.begin(), name.end(), [](char c) {
+            return isAlnumByte(c) || static_cast<unsigned char>(c) >= 0x80;
+        })) {
         return std::nullopt;
     }
     return makeLink(LinkKind::Channel, at, end, std::string(text.substr(at, end - at)));

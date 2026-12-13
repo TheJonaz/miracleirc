@@ -16,6 +16,8 @@
 #include "miracle/gui/theme.h"
 #include "miracle/linkify.h"
 
+class QMenu;
+
 namespace miracle::gui {
 
 /// One rendered line of chat.
@@ -129,10 +131,18 @@ signals:
     /// the edit box, so clicking the scrollback never strands it here.
     void clicked();
 
+    /// A double-click on the scrollback, anywhere but a link or a nick.
+    void doubleClicked();
+
     /// The user asked for something from a nick in the scrollback — a click
     /// on it, either button: the same actions the member list offers, on
     /// someone who may since have left.
     void nickMenuRequested(const QString& nick, const QPoint& globalPos);
+
+    /// The scrollback's own right-click menu is built and about to open; a
+    /// receiver may add to it. Emitted synchronously, so what it adds is in
+    /// the menu that shows.
+    void contextMenuAboutToShow(QMenu* menu);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -140,6 +150,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
 

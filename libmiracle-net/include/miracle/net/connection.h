@@ -81,6 +81,21 @@ public:
     /// the user as one that never answers.
     static constexpr int kConnectTimeoutMs = 20000;
 
+    /// Keep-alive. A connection whose network has quietly gone — a laptop off
+    /// the wifi, a router rebooted — sends no FIN, so the socket sits there
+    /// looking open until something is written to it. After this long with
+    /// nothing received, a PING goes out; real traffic resets the clock, so a
+    /// busy connection never sends one.
+    ///
+    /// A minute, and not more: against ZNC a PING after 90 s of silence was
+    /// met, often enough to matter, by ZNC closing the connection, every
+    /// connection in turn, every 95 s. At 60 to 80 s it answers every time.
+    static constexpr int kIdlePingMs = 60000;
+    /// How long that PING may go unanswered — by its PONG or by anything else
+    /// at all — before the connection is given up for dead and closed, which
+    /// is what lets the automatic reconnect start on its own.
+    static constexpr int kPingTimeoutMs = 30000;
+
 signals:
     /// Transport-level diagnostics — TLS errors, socket failures. Protocol
     /// traffic travels on the event bus, not here.
@@ -92,6 +107,7 @@ private:
     void onReadyRead();
     void onSocketError();
     void onConnectTimeout();
+    void onIdleTimeout();
 
     /// Reports `reason` as a disconnect exactly once per attempt, so that a
     /// failure which produces both an error and a close is announced once.
@@ -104,6 +120,8 @@ private:
     Session& session_;
     QSslSocket* socket_ = nullptr;
     QTimer* connectTimer_ = nullptr;
+    QTimer* idleTimer_ = nullptr;
+    bool pingOutstanding_ = false;
     EventBus::Token outboundToken_ = 0;
     CertificateConfirmation confirmCertificate_;
     QByteArray buffer_;

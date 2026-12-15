@@ -121,6 +121,7 @@ endif()
 option(MIRACLE_BUILD_QT "Build the Qt transport and applications" ON)
 option(MIRACLE_BUILD_MOBILE "Build the Qt Quick mobile client on this platform too" OFF)
 option(MIRACLE_WERROR "Treat compiler warnings as errors" OFF)
+option(MIRACLE_FISH "Build the FiSH (Blowfish) encryption module" ON)
 
 # Shared warning set, attached to every target we own. Kept as an INTERFACE
 # target so third-party code we may vendor later does not inherit it.

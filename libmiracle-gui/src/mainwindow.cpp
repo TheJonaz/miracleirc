@@ -500,6 +500,9 @@ void MainWindow::registerServer(ServerConnection* server) {
     // network an event belongs to without the event having to carry it.
     server->token = server->bus().observe(
         [this, server](const Event& event) { onEvent(server, event); });
+#ifdef MIRACLE_HAVE_FISH
+    server->setFishEnabled(moduleEnabled(QStringLiteral("fish")));
+#endif
 
     connect(&server->connection(), &net::Connection::diagnostic, this,
             [this, server](const QString& text) {
@@ -1168,6 +1171,7 @@ void MainWindow::openSettings() {
         ignoreMasks_ = QSettings().value(QStringLiteral("ignore/masks")).toStringList();
     });
     connect(&dialog, &SettingsDialog::highlightsChanged, this, &MainWindow::loadHighlights);
+    connect(&dialog, &SettingsDialog::modulesChanged, this, &MainWindow::applyModules);
     connect(&dialog, &SettingsDialog::fontChanged, this, [this]() {
         // The font is folded in by themeWithOverrides, so re-applying the
         // current theme is what puts it on screen.
@@ -1814,10 +1818,16 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
     const bool ownLine = kind == LineKind::OwnMessage ||
                          (kind == LineKind::Action && server != nullptr &&
                           source == qs(server->session().network().myNick()));
-    line.encrypted = nextLineEncrypted_ ||
+    line.encrypted = nextLineEncrypted_;
+#ifdef MIRACLE_HAVE_FISH
+    line.encrypted = line.encrypted ||
                      (ownLine && server != nullptr && !target.isEmpty() &&
-                      server->session().fishKey(target.toStdString()) != nullptr &&
+                      server->fish() != nullptr &&
+                      server->fish()->key(target.toStdString()) != nullptr &&
                       !text.startsWith(QStringLiteral("+p "), Qt::CaseInsensitive));
+#else
+    Q_UNUSED(ownLine);
+#endif
     // What someone else says, or does, to or about you. Our own lines never
     // count: saying your own name is not news.
     const bool mention = (kind == LineKind::Message || kind == LineKind::Action) &&
@@ -1996,9 +2006,11 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
             } else {
                 nextLineEncrypted_ = false;
             }
+#ifdef MIRACLE_HAVE_FISH
             if constexpr (!std::is_same_v<T, RawIn> && !std::is_same_v<T, RawOut>) {
                 ensureFishKeys(server);
             }
+#endif
 
             if constexpr (std::is_same_v<T, Connecting>) {
                 appendTo(server, kStatusKey, LineKind::Server, QString(),
@@ -2378,6 +2390,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 appendTo(server, kStatusKey, LineKind::Error, QString(), qs(e.text));
 
             } else if constexpr (std::is_same_v<T, FishKeyExchanged>) {
+#ifdef MIRACLE_HAVE_FISH
                 storeFishKey(server, qs(e.nick), &e.key);
                 const QString where = findWindow(server, qs(e.nick)) ? qs(e.nick) : kStatusKey;
                 appendTo(server, where, LineKind::Server, QString(),
@@ -2387,11 +2400,14 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                              : tr("FiSH: %1 started a key exchange; their key is now in use (%2). "
                                   "Any key you had for them was replaced.")
                                    .arg(qs(e.nick), e.key.cbc ? tr("CBC") : tr("ECB")));
+#endif
 
             } else if constexpr (std::is_same_v<T, FishKeyExchangeFailed>) {
+#ifdef MIRACLE_HAVE_FISH
                 const QString where = findWindow(server, qs(e.nick)) ? qs(e.nick) : kStatusKey;
                 appendTo(server, where, LineKind::Error, QString(),
                          tr("FiSH: key exchange with %1 failed — %2.").arg(qs(e.nick), qs(e.reason)));
+#endif
             }
             // RawIn and RawOut are deliberately not displayed here; the
             // headless client is where the wire form belongs.
@@ -2513,6 +2529,9 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"on", "/on TEXT <match> <command>", "run a command when a message matches",
          &MainWindow::cmdOn},
         {"scripts", "/scripts", "list aliases and event handlers", &MainWindow::cmdScripts},
+        {"module modules", "/module [load|unload <name>]",
+         "list the modules, or switch one on or off", &MainWindow::cmdModule},
+#ifdef MIRACLE_HAVE_FISH
         {"setkey", "/setkey [#channel|nick] <[cbc:|ecb:]key>",
          "encrypt with FiSH (Blowfish) here; bare lists who has a key", &MainWindow::cmdSetKey},
         {"delkey", "/delkey [#channel|nick]", "stop encrypting with FiSH", &MainWindow::cmdDelKey},
@@ -2520,6 +2539,7 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
          &MainWindow::cmdShowKey},
         {"keyx", "/keyx [-ecb] [nick]", "agree on a FiSH key with someone (DH1080)",
          &MainWindow::cmdKeyx},
+#endif
         {"help", "/help [command]", "list the commands, or explain one",
          &MainWindow::cmdHelp},
         {"raw quote", "/raw <line>", "send a protocol line as typed", &MainWindow::cmdRaw},
@@ -3838,6 +3858,7 @@ void MainWindow::cmdUnalias(const QString& target, const QString& rest) {
     }
 }
 
+#ifdef MIRACLE_HAVE_FISH
 // --- FiSH -----------------------------------------------------------------
 
 QString MainWindow::fishNetworkId(ServerConnection* server) {
@@ -3853,14 +3874,17 @@ void MainWindow::ensureFishKeys(ServerConnection* server) {
     if (id.isEmpty() || id == server->fishLoadedFor) {
         return;
     }
+    FishModule* fishModule = server->fish();
+    if (fishModule == nullptr) {
+        return;
+    }
     server->fishLoadedFor = id;
-    Session& session = server->session();
     std::vector<std::string> held;
-    for (const auto& [folded, entry] : session.fishKeys()) {
+    for (const auto& [folded, entry] : fishModule->keys()) {
         held.push_back(entry.target);
     }
     for (const std::string& target : held) {
-        session.removeFishKey(target);
+        fishModule->removeKey(target);
     }
     const QChar sep(0x1f);
     for (const QString& entry : QSettings().value(QStringLiteral("fish/keys")).toStringList()) {
@@ -3869,7 +3893,7 @@ void MainWindow::ensureFishKeys(ServerConnection* server) {
             continue;
         }
         if (const auto key = fish::parseKey(parts[2].toStdString())) {
-            session.setFishKey(parts[1].toStdString(), *key);
+            fishModule->setKey(parts[1].toStdString(), *key);
         }
     }
 }
@@ -3896,22 +3920,34 @@ void MainWindow::storeFishKey(ServerConnection* server, const QString& target,
     settings.setValue(QStringLiteral("fish/keys"), entries);
 }
 
-void MainWindow::cmdSetKey(const QString& target, const QString& rest) {
+FishModule* MainWindow::fishHere(const QString& target) {
     if (active_ == nullptr) {
-        return;
+        return nullptr;
+    }
+    if (active_->fish() == nullptr) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("FiSH is not switched on. /module load fish, or Settings → Modules."));
+        return nullptr;
     }
     ensureFishKeys(active_);
+    return active_->fish();
+}
+
+void MainWindow::cmdSetKey(const QString& target, const QString& rest) {
+    FishModule* fishModule = fishHere(target);
+    if (fishModule == nullptr) {
+        return;
+    }
     const QStringList words = rest.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    Session& session = active_->session();
 
     if (words.isEmpty()) {
         // Bare: who has a key on this network. Never the keys themselves.
-        if (session.fishKeys().empty()) {
+        if (fishModule->keys().empty()) {
             appendTo(target, LineKind::Server, QString(), tr("No FiSH keys on this network."));
             return;
         }
         QStringList names;
-        for (const auto& [folded, entry] : session.fishKeys()) {
+        for (const auto& [folded, entry] : fishModule->keys()) {
             names << QStringLiteral("%1 (%2)").arg(qs(entry.target),
                                                     entry.key.cbc ? tr("CBC") : tr("ECB"));
         }
@@ -3935,7 +3971,7 @@ void MainWindow::cmdSetKey(const QString& target, const QString& rest) {
         usageError(target, QStringLiteral("setkey"));
         return;
     }
-    session.setFishKey(where.toStdString(), *key);
+    fishModule->setKey(where.toStdString(), *key);
     storeFishKey(active_, where, &*key);
     appendTo(target, LineKind::Server, QString(),
              tr("FiSH: what you say in %1 is now encrypted (%2). Lines from there in FiSH are "
@@ -3949,16 +3985,16 @@ void MainWindow::cmdSetKey(const QString& target, const QString& rest) {
 }
 
 void MainWindow::cmdDelKey(const QString& target, const QString& rest) {
-    if (active_ == nullptr) {
+    FishModule* fishModule = fishHere(target);
+    if (fishModule == nullptr) {
         return;
     }
-    ensureFishKeys(active_);
     const QString where = rest.trimmed().isEmpty() ? target : rest.trimmed();
     if (where.isEmpty()) {
         usageError(target, QStringLiteral("delkey"));
         return;
     }
-    if (!active_->session().removeFishKey(where.toStdString())) {
+    if (!fishModule->removeKey(where.toStdString())) {
         appendTo(target, LineKind::Error, QString(), tr("No FiSH key for %1.").arg(where));
         return;
     }
@@ -3968,16 +4004,16 @@ void MainWindow::cmdDelKey(const QString& target, const QString& rest) {
 }
 
 void MainWindow::cmdShowKey(const QString& target, const QString& rest) {
-    if (active_ == nullptr) {
+    FishModule* fishModule = fishHere(target);
+    if (fishModule == nullptr) {
         return;
     }
-    ensureFishKeys(active_);
     const QString where = rest.trimmed().isEmpty() ? target : rest.trimmed();
     if (where.isEmpty()) {
         usageError(target, QStringLiteral("showkey"));
         return;
     }
-    const fish::Key* key = active_->session().fishKey(where.toStdString());
+    const fish::Key* key = fishModule->key(where.toStdString());
     if (key == nullptr) {
         appendTo(target, LineKind::Error, QString(), tr("No FiSH key for %1.").arg(where));
         return;
@@ -3988,10 +4024,10 @@ void MainWindow::cmdShowKey(const QString& target, const QString& rest) {
 }
 
 void MainWindow::cmdKeyx(const QString& target, const QString& rest) {
-    if (active_ == nullptr) {
+    FishModule* fishModule = fishHere(target);
+    if (fishModule == nullptr) {
         return;
     }
-    ensureFishKeys(active_);
     QStringList words = rest.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     bool cbc = true;
     if (!words.isEmpty() && words.first().compare(QStringLiteral("-ecb"), Qt::CaseInsensitive) == 0) {
@@ -4005,7 +4041,7 @@ void MainWindow::cmdKeyx(const QString& target, const QString& rest) {
                     "For a channel, agree on a key and /setkey it."));
         return;
     }
-    if (!active_->session().startKeyExchange(nick.toStdString(), cbc)) {
+    if (!fishModule->startKeyExchange(nick.toStdString(), cbc)) {
         appendTo(target, LineKind::Error, QString(), tr("Could not start a key exchange."));
         return;
     }
@@ -4013,6 +4049,7 @@ void MainWindow::cmdKeyx(const QString& target, const QString& rest) {
              tr("FiSH: key exchange sent to %1 (%2); waiting for their client to answer.")
                  .arg(nick, cbc ? tr("CBC") : tr("ECB")));
 }
+#endif
 
 void MainWindow::cmdOn(const QString& target, const QString& rest) {
     // /on TEXT <match> <command>  — a small slice of mIRC's event model.
@@ -4046,6 +4083,84 @@ void MainWindow::cmdScripts(const QString& target, const QString& rest) {
         appendTo(target, LineKind::Server, QString(),
                  QStringLiteral("  on TEXT %1 : %2").arg(match, body));
     }
+}
+
+// --- modules --------------------------------------------------------------
+
+namespace {
+
+struct ModuleInfo {
+    const char* name;
+    const char* description;
+    bool built;
+};
+
+const std::vector<ModuleInfo>& knownModules() {
+    static const std::vector<ModuleInfo> modules = {
+        {"fish", QT_TRANSLATE_NOOP("MainWindow", "FiSH: Blowfish-encrypted channels and queries"),
+#ifdef MIRACLE_HAVE_FISH
+         true
+#else
+         false
+#endif
+        },
+    };
+    return modules;
+}
+
+}  // namespace
+
+bool MainWindow::moduleEnabled(const QString& name) {
+    return QSettings().value(QStringLiteral("modules/") + name, false).toBool();
+}
+
+void MainWindow::applyModules() {
+#ifdef MIRACLE_HAVE_FISH
+    const bool fishOn = moduleEnabled(QStringLiteral("fish"));
+    for (const auto& server : servers_) {
+        server->setFishEnabled(fishOn);
+    }
+#endif
+}
+
+void MainWindow::cmdModule(const QString& target, const QString& rest) {
+    const auto [verb, name] = firstWord(rest);
+    if (verb.isEmpty() || verb.compare(QStringLiteral("list"), Qt::CaseInsensitive) == 0) {
+        appendTo(target, LineKind::Server, QString(), tr("Modules:"));
+        for (const ModuleInfo& module : knownModules()) {
+            const QString state = !module.built ? tr("not built in")
+                                  : moduleEnabled(QString::fromLatin1(module.name)) ? tr("on")
+                                                                                     : tr("off");
+            appendTo(target, LineKind::Server, QString(),
+                     QStringLiteral("  %1 — %2 [%3]")
+                         .arg(QString::fromLatin1(module.name), tr(module.description), state));
+        }
+        return;
+    }
+    const bool load = verb.compare(QStringLiteral("load"), Qt::CaseInsensitive) == 0 ||
+                      verb.compare(QStringLiteral("on"), Qt::CaseInsensitive) == 0;
+    const bool unload = verb.compare(QStringLiteral("unload"), Qt::CaseInsensitive) == 0 ||
+                        verb.compare(QStringLiteral("off"), Qt::CaseInsensitive) == 0;
+    if ((!load && !unload) || name.isEmpty()) {
+        usageError(target, QStringLiteral("module"));
+        return;
+    }
+    const QString wanted = name.toLower();
+    const auto found = std::find_if(knownModules().begin(), knownModules().end(),
+                                    [&](const ModuleInfo& m) { return wanted == QLatin1String(m.name); });
+    if (found == knownModules().end()) {
+        appendTo(target, LineKind::Error, QString(), tr("No module called %1. /module lists them.").arg(name));
+        return;
+    }
+    if (!found->built) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("The %1 module is not built into this copy of MiracleIRC.").arg(wanted));
+        return;
+    }
+    QSettings().setValue(QStringLiteral("modules/") + wanted, load);
+    applyModules();
+    appendTo(target, LineKind::Server, QString(),
+             load ? tr("Module %1 is on.").arg(wanted) : tr("Module %1 is off.").arg(wanted));
 }
 
 void MainWindow::cmdDcc(const QString& target, const QString& rest) {

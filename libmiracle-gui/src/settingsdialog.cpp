@@ -140,6 +140,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     QWidget* ignorePage = buildIgnorePage();
     QWidget* highlightPage = buildHighlightPage();
     QWidget* messagesPage = buildMessagesPage();
+    QWidget* modulesPage = buildModulesPage();
     stack_->addWidget(generalPage);
     stack_->addWidget(themesPage);
     stack_->addWidget(colorsPage);
@@ -149,6 +150,7 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     stack_->addWidget(ignorePage);
     stack_->addWidget(highlightPage);
     stack_->addWidget(messagesPage);
+    stack_->addWidget(modulesPage);
 
     // The category tree on the left, grouped the way mIRC groups these: the
     // ident daemon lives under Connect, the colours under Display.
@@ -185,6 +187,9 @@ SettingsDialog::SettingsDialog(QWidget* parent, const QString& currentTheme,
     autoItem->setData(0, Qt::UserRole, stack_->indexOf(autoPage));
     auto* ignoreItem = new QTreeWidgetItem(ircNode, {tr("Ignore")});
     ignoreItem->setData(0, Qt::UserRole, stack_->indexOf(ignorePage));
+
+    auto* modulesItem = new QTreeWidgetItem(tree, {tr("Modules")});
+    modulesItem->setData(0, Qt::UserRole, stack_->indexOf(modulesPage));
 
     tree->expandAll();
     connect(tree, &QTreeWidget::currentItemChanged, this,
@@ -1068,6 +1073,39 @@ QWidget* SettingsDialog::buildMediaPage() {
     groupLayout->addWidget(blurb);
     groupLayout->addLayout(form);
     groupLayout->addWidget(atOnce);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(group);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* SettingsDialog::buildModulesPage() {
+    auto* page = new QWidget(this);
+    auto* group = new QGroupBox(tr("Modules"), page);
+    auto* blurb = new QLabel(
+        tr("Optional parts of the client. Each is off until you switch it on, and can be "
+           "switched on or off at any time, also with /module."),
+        group);
+    blurb->setWordWrap(true);
+
+    auto* fishBox = new QCheckBox(tr("FiSH — Blowfish-encrypted channels and queries"), group);
+    fishBox->setToolTip(tr("Talk encrypted with FiSH-irssi, fish10, HexChat and WeeChat's "
+                           "fish.py. Then use /setkey and /keyx."));
+#ifdef MIRACLE_HAVE_FISH
+    fishBox->setChecked(QSettings().value(QStringLiteral("modules/fish"), false).toBool());
+    connect(fishBox, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("modules/fish"), on);
+        emit modulesChanged();
+    });
+#else
+    fishBox->setEnabled(false);
+    fishBox->setText(fishBox->text() + tr(" (not built into this copy)"));
+#endif
+
+    auto* groupLayout = new QVBoxLayout(group);
+    groupLayout->addWidget(blurb);
+    groupLayout->addWidget(fishBox);
 
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(group);

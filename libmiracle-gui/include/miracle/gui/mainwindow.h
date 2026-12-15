@@ -336,6 +336,15 @@ private:
 
     /// FiSH keys live in the settings as "network<US>target<US>cbc:key"
     /// entries under fish/keys; the session holds the current network's.
+#ifdef MIRACLE_HAVE_FISH
+    /// The active network's FiSH module, or nothing (and says why) when it
+    /// is not switched on.
+    FishModule* fishHere(const QString& target);
+#endif
+    void cmdModule(const QString& target, const QString& rest);
+    [[nodiscard]] static bool moduleEnabled(const QString& name);
+    /// Loads or unloads each module on every network, as the settings say.
+    void applyModules();
     [[nodiscard]] static QString fishNetworkId(ServerConnection* server);
     void ensureFishKeys(ServerConnection* server);
     void storeFishKey(ServerConnection* server, const QString& target, const fish::Key* key);

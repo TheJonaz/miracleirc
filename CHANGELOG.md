@@ -71,6 +71,14 @@ client assumes and how to report a problem.
   owner-only settings file. Blowfish, SHA-256 and the 1080-bit arithmetic are
   written in libmiracle and tested against published vectors and an
   independent implementation. Long lines are split so that nothing is cut.
+  FiSH is a **module**: off until switched on under Settings → Modules or
+  with `/module load fish`, and left out of the build entirely with
+  `-DMIRACLE_FISH=OFF`. Without it ciphertext is shown as the `+OK …` it is
+  and key exchanges are never answered.
+- **Modules.** A session takes modules that sit between it and the wire and
+  may rewrite what is sent and what arrives before anything else sees it.
+  `/module` lists them, `/module load|unload <name>` switches one on or off
+  on every network at once.
 - **A Transparent theme**, under Settings → Themes and as `--transparent`:
   every panel is smoked glass over the desktop, at most 55% solid, with
   near-white text and bright per-nick colours that stay legible over any

@@ -486,6 +486,10 @@ build/apps/miracle/miracle</code></pre>
 <article id="fish" data-title="Encryption (FiSH)">
   <h2><span class="num">17</span>Encryption (FiSH)</h2>
   <p>Miracle IRC speaks FiSH, the Blowfish encryption used by FiSH-irssi, mIRC's fish10, HexChat and WeeChat's fish.py, so you can talk encrypted with people on any of them. The server, and anyone reading its logs, sees only <code>+OK …</code>.</p>
+  <h3>Switch it on first</h3>
+  <p>FiSH is a module, and off until you switch it on: <b>Settings → Modules</b>, or</p>
+  <pre><code>/module load fish</code></pre>
+  <p><code>/module</code> lists the modules and whether each is on; <code>/module unload fish</code> switches it off again. While it is off, encrypted lines are shown as the <code>+OK …</code> they are and key exchanges are not answered. Your keys are kept either way.</p>
   <h3>A shared key for a channel or a person</h3>
   <pre><code>/setkey #secret cbc:correct-horse-battery
 /setkey bob cbc:our-own-key</code></pre>

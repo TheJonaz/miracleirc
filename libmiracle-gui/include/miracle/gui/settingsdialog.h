@@ -67,6 +67,9 @@ signals:
     /// was changed here; the window re-reads both.
     void highlightsChanged();
 
+    /// A module was switched on or off here; the window loads or unloads it.
+    void modulesChanged();
+
 private:
     /// The three panel opacities as the sliders have them; each slider writes
     /// its own field and the whole set goes out with every change.
@@ -89,6 +92,8 @@ private:
                                            const Theme& themeColors);
     [[nodiscard]] QWidget* buildColorsPage(const Theme& theme);
     [[nodiscard]] QWidget* buildGeneralPage();
+    /// The optional parts of the client, each off until switched on.
+    [[nodiscard]] QWidget* buildModulesPage();
 
     /// Cancel undoes a live theme change; OK keeps it.
     void cancel();

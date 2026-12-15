@@ -10,7 +10,6 @@ add_library(miracle
     src/casemap.cpp
     src/eventbus.cpp
     src/events.cpp
-    src/fish.cpp
     src/format.cpp
     src/isupport.cpp
     src/linkify.cpp
@@ -20,6 +19,13 @@ add_library(miracle
     src/parser.cpp
     src/session.cpp
     src/tags.cpp)
+
+# FiSH is a module: built in unless MIRACLE_FISH is off, and even then only
+# switched on by the user. MIRACLE_HAVE_FISH tells the layers above.
+if(MIRACLE_FISH)
+    target_sources(miracle PRIVATE src/fish.cpp src/fishmodule.cpp)
+    target_compile_definitions(miracle PUBLIC MIRACLE_HAVE_FISH=1)
+endif()
 
 add_library(Miracle::core ALIAS miracle)
 

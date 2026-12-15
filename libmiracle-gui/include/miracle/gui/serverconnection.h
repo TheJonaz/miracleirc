@@ -12,6 +12,9 @@
 #include "miracle/eventbus.h"
 #include "miracle/net/connection.h"
 #include "miracle/session.h"
+#ifdef MIRACLE_HAVE_FISH
+#include "miracle/fishmodule.h"
+#endif
 
 namespace miracle::gui {
 
@@ -30,14 +33,32 @@ namespace miracle::gui {
 class ServerConnection {
 public:
     explicit ServerConnection(SessionConfig config)
-        : session_(bus_, std::move(config)), connection_(bus_, session_) {
-        // FiSH's IVs and DH1080 keys: the operating system's CSPRNG.
-        session_.setRandomSource([](std::uint8_t* data, std::size_t size) {
-            for (std::size_t i = 0; i < size; ++i) {
-                data[i] = static_cast<std::uint8_t>(QRandomGenerator::system()->generate());
-            }
-        });
+        : session_(bus_, std::move(config)), connection_(bus_, session_) {}
+
+#ifdef MIRACLE_HAVE_FISH
+    /// The FiSH module, when it is loaded into this session.
+    [[nodiscard]] FishModule* fish() const { return session_.module<FishModule>(); }
+
+    /// Loads or unloads FiSH. Unloading forgets the keys in the session (they
+    /// stay in the settings) so that loading again reads them afresh.
+    void setFishEnabled(bool enabled) {
+        if (!enabled) {
+            session_.removeModule(FishModule::kName);
+            fishLoadedFor.clear();
+            return;
+        }
+        if (fish() != nullptr) {
+            return;
+        }
+        // IVs and DH1080 keys: the operating system's CSPRNG.
+        session_.addModule(std::make_shared<FishModule>(
+            session_, [](std::uint8_t* data, std::size_t size) {
+                for (std::size_t i = 0; i < size; ++i) {
+                    data[i] = static_cast<std::uint8_t>(QRandomGenerator::system()->generate());
+                }
+            }));
     }
+#endif
 
     ServerConnection(const ServerConnection&) = delete;
     ServerConnection& operator=(const ServerConnection&) = delete;

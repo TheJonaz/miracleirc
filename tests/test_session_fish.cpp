@@ -4,6 +4,7 @@
 // what comes in encrypted is plain text by the time any event carries it, and
 // two sessions can agree on a key with DH1080 by passing their notices across.
 
+#include "miracle/fishmodule.h"
 #include "miracle/session.h"
 #include "support.h"
 
@@ -23,6 +24,7 @@ struct Peer {
     std::vector<miracle::Event> events;
     std::vector<std::string> sent;
     std::uint8_t counter = 0;
+    miracle::FishModule* mod = nullptr;
 
     explicit Peer(const std::string& nick) : session(bus, config(nick)) {
         bus.observe([this](const miracle::Event& event) { events.push_back(event); });
@@ -34,11 +36,14 @@ struct Peer {
             },
             EventBus::kTransportPriority);
         // Deterministic but varying, so two IVs in a row differ.
-        session.setRandomSource([this](std::uint8_t* data, std::size_t size) {
-            for (std::size_t i = 0; i < size; ++i) {
-                data[i] = static_cast<std::uint8_t>(++counter * 37 + i);
-            }
-        });
+        auto module = std::make_shared<miracle::FishModule>(
+            session, [this](std::uint8_t* data, std::size_t size) {
+                for (std::size_t i = 0; i < size; ++i) {
+                    data[i] = static_cast<std::uint8_t>(++counter * 37 + i);
+                }
+            });
+        mod = module.get();
+        session.addModule(module);
         session.onConnected();
         session.onLine(":irc.example.net 001 " + nick + " :Welcome");
         session.onLine(":irc.example.net 005 " + nick +
@@ -81,7 +86,7 @@ TEST(fish_session_sends_plain_without_a_key) {
 
 TEST(fish_session_encrypts_to_a_target_with_a_key) {
     Peer alice("alice");
-    alice.session.setFishKey("#Secret", *fish::parseKey("hunter2"));
+    alice.mod->setKey("#Secret", *fish::parseKey("hunter2"));
     alice.session.privmsg("#secret", "hello");  // case folded: same channel
     CHECK_EQ(alice.sent.size(), std::size_t(1));
     const std::string text = trailing(alice.sent[0]);
@@ -91,7 +96,7 @@ TEST(fish_session_encrypts_to_a_target_with_a_key) {
 
 TEST(fish_session_encrypts_actions_inside_the_ctcp) {
     Peer alice("alice");
-    alice.session.setFishKey("bob", *fish::parseKey("ecb:k"));
+    alice.mod->setKey("bob", *fish::parseKey("ecb:k"));
     alice.session.action("bob", "waves");
     const std::string text = trailing(alice.sent.at(0));
     CHECK(text.rfind("\001ACTION +OK ", 0) == 0);
@@ -100,7 +105,7 @@ TEST(fish_session_encrypts_actions_inside_the_ctcp) {
 
 TEST(fish_session_plain_prefix_and_other_ctcp_go_in_the_clear) {
     Peer alice("alice");
-    alice.session.setFishKey("#c", *fish::parseKey("k"));
+    alice.mod->setKey("#c", *fish::parseKey("k"));
     alice.session.privmsg("#c", "+p not secret");
     alice.session.privmsg("#c", "\001VERSION\001");
     CHECK_EQ(alice.sent.at(0), std::string("PRIVMSG #c :not secret"));
@@ -109,7 +114,7 @@ TEST(fish_session_plain_prefix_and_other_ctcp_go_in_the_clear) {
 
 TEST(fish_session_splits_long_lines) {
     Peer alice("alice");
-    alice.session.setFishKey("#c", *fish::parseKey("k"));
+    alice.mod->setKey("#c", *fish::parseKey("k"));
     alice.session.privmsg("#c", std::string(500, 'x'));
     CHECK_EQ(alice.sent.size(), std::size_t(3));
     std::string joined;
@@ -129,14 +134,37 @@ TEST(fish_session_refuses_cbc_without_randomness) {
             sent.push_back(serialize(out->message));
         }
     });
-    session.setFishKey("#c", *fish::parseKey("k"));
+    auto module = std::make_shared<miracle::FishModule>(session);
+    session.addModule(module);
+    module->setKey("#c", *fish::parseKey("k"));
     CHECK(!session.privmsg("#c", "would have leaked"));
     CHECK(sent.empty());
 }
 
+TEST(fish_session_without_the_module_leaves_ciphertext_alone) {
+    Peer alice("alice");
+    alice.mod->setKey("#c", *fish::parseKey("k"));
+    CHECK(alice.session.removeModule("fish"));
+    CHECK(alice.session.module("fish") == nullptr);
+    const std::array<std::uint8_t, 8> iv{1, 2, 3, 4, 5, 6, 7, 8};
+    const std::string wire = fish::encrypt({"k", true}, "psst", iv);
+    alice.session.onLine(":bob!b@host PRIVMSG #c :" + wire);
+    const auto* message = alice.last<ev::ChannelMessage>();
+    CHECK(message != nullptr);
+    CHECK_EQ(message->text, wire);
+    CHECK(!message->encrypted);
+    alice.session.privmsg("#c", "plain");
+    CHECK_EQ(alice.sent.back(), std::string("PRIVMSG #c :plain"));
+    // An exchange is an ordinary notice now: shown, never answered.
+    alice.sent.clear();
+    alice.session.onLine(":bob!b@host NOTICE alice :DH1080_INIT " + std::string(180, 'A'));
+    CHECK(alice.sent.empty());
+    CHECK(alice.last<ev::NoticeMessage>() != nullptr);
+}
+
 TEST(fish_session_decrypts_before_publishing) {
     Peer alice("alice");
-    alice.session.setFishKey("#c", *fish::parseKey("k"));
+    alice.mod->setKey("#c", *fish::parseKey("k"));
     const std::array<std::uint8_t, 8> iv{9, 9, 9, 9, 9, 9, 9, 9};
     alice.session.onLine(":bob!b@host PRIVMSG #c :" + fish::encrypt({"k", true}, "psst", iv));
     const auto* message = alice.last<ev::ChannelMessage>();
@@ -154,7 +182,7 @@ TEST(fish_session_decrypts_before_publishing) {
 
 TEST(fish_session_private_lines_use_the_senders_key) {
     Peer alice("alice");
-    alice.session.setFishKey("bob", *fish::parseKey("bobkey"));
+    alice.mod->setKey("bob", *fish::parseKey("bobkey"));
     const std::array<std::uint8_t, 8> iv{};
     alice.session.onLine(":bob!b@host PRIVMSG alice :\001ACTION " +
                          fish::encrypt({"bobkey", true}, "nods", iv) + "\001");
@@ -168,7 +196,7 @@ TEST(fish_session_private_lines_use_the_senders_key) {
 TEST(fish_session_dh1080_between_two_sessions) {
     Peer alice("alice");
     Peer bob("bob");
-    CHECK(alice.session.startKeyExchange("bob"));
+    CHECK(alice.mod->startKeyExchange("bob"));
     const std::string init = trailing(alice.sent.at(0));
     CHECK(init.rfind("DH1080_INIT ", 0) == 0);
     CHECK(init.size() >= 191 && init.size() <= 199);  // what FiSH-irssi insists on
@@ -200,6 +228,6 @@ TEST(fish_session_ignores_an_unasked_finish) {
     Peer alice("alice");
     const fish::Dh1080 stranger(std::vector<std::uint8_t>(135, 7));
     alice.session.onLine(":mallory!m@host NOTICE alice :DH1080_FINISH " + stranger.publicKey());
-    CHECK(alice.session.fishKey("mallory") == nullptr);
+    CHECK(alice.mod->key("mallory") == nullptr);
     CHECK(alice.last<ev::FishKeyExchangeFailed>() != nullptr);
 }

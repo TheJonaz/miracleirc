@@ -3,11 +3,17 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "miracle/eventbus.h"
+#include "miracle/fish.h"
 #include "miracle/network.h"
 
 namespace miracle {
@@ -92,6 +98,38 @@ public:
 
     [[nodiscard]] bool registered() const noexcept { return registered_; }
 
+    // --- FiSH encryption ----------------------------------------------------
+    //
+    // With a key set for a channel or a nick, what this session sends there —
+    // PRIVMSG, NOTICE, actions and TOPIC — goes out encrypted, and what
+    // arrives from there in FiSH form is decrypted before anything else sees
+    // it, so events, highlights and scripts all get the plain text. A line
+    // that starts with "+p " is sent as it is, without the prefix.
+
+    /// Fills a buffer with random bytes: the CBC IVs and DH1080 private keys.
+    /// Without one the session refuses to send in CBC or start an exchange,
+    /// rather than encrypt with something predictable.
+    using RandomSource = std::function<void(std::uint8_t* data, std::size_t size)>;
+    void setRandomSource(RandomSource source) { random_ = std::move(source); }
+
+    struct FishEntry {
+        std::string target;  ///< As it was set, for showing.
+        fish::Key key;
+    };
+
+    void setFishKey(std::string_view target, fish::Key key);
+    bool removeFishKey(std::string_view target);
+    [[nodiscard]] const fish::Key* fishKey(std::string_view target) const;
+    /// Every key, keyed by the case-folded target.
+    [[nodiscard]] const std::map<std::string, FishEntry>& fishKeys() const noexcept {
+        return fishKeys_;
+    }
+
+    /// Sends DH1080_INIT to a nick. The key is set, and FishKeyExchanged
+    /// published, when their DH1080_FINISH arrives. False without a random
+    /// source or for a channel, where DH1080 means nothing.
+    bool startKeyExchange(std::string_view nick, bool cbc = true);
+
     /// The IRCv3 capabilities the server agreed to, in the order it granted
     /// them. Empty on a server that does not speak CAP at all.
     [[nodiscard]] const std::vector<std::string>& capabilities() const noexcept {
@@ -159,6 +197,17 @@ private:
 
     std::string nextNickAttempt();
 
+    /// The encrypted form of an outbound message: nothing when it is not for
+    /// a target with a key (send it as it is), or the lines to send instead —
+    /// none at all when it cannot be encrypted safely.
+    std::optional<std::vector<Message>> encryptOutgoing(const Message& message);
+
+    /// Decrypts a FiSH line in place; true if something was decrypted.
+    bool decryptIncoming(Message& message) const;
+
+    void handleKeyExchange(const std::string& nick, const fish::KeyExchangeMessage& exchange);
+    [[nodiscard]] std::string foldTarget(std::string_view target) const;
+
     /// Spends one automatic CTCP reply, if there is one to spend. See
     /// ctcpAllowance_.
     bool takeCtcpReply();
@@ -194,6 +243,14 @@ private:
     /// from scratch on 366 rather than merged, so that a re-issued /names
     /// cannot leave stale members behind.
     std::vector<std::pair<std::string, std::vector<User>>> namesInFlight_;
+
+    RandomSource random_;
+    std::map<std::string, FishEntry> fishKeys_;
+    /// Our half of exchanges we started, by folded nick, until FINISH comes.
+    std::map<std::string, std::pair<std::unique_ptr<fish::Dh1080>, bool>> pendingExchanges_;
+    /// Set while the line being handled arrived encrypted, so the events it
+    /// produces can say so.
+    bool incomingEncrypted_ = false;
 };
 
 }  // namespace miracle

@@ -10,6 +10,7 @@ add_library(miracle
     src/casemap.cpp
     src/eventbus.cpp
     src/events.cpp
+    src/fish.cpp
     src/format.cpp
     src/isupport.cpp
     src/linkify.cpp

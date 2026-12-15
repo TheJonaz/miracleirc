@@ -13,6 +13,7 @@
 #include <memory>
 #include <vector>
 
+#include "miracle/fish.h"
 #include "miracle/gui/autorule.h"
 #include "miracle/gui/panelopacity.h"
 #include "miracle/gui/updatechecker.h"
@@ -328,6 +329,16 @@ private:
     void cmdDcc(const QString& target, const QString& rest);
     void cmdAlias(const QString& target, const QString& rest);
     void cmdUnalias(const QString& target, const QString& rest);
+    void cmdSetKey(const QString& target, const QString& rest);
+    void cmdDelKey(const QString& target, const QString& rest);
+    void cmdShowKey(const QString& target, const QString& rest);
+    void cmdKeyx(const QString& target, const QString& rest);
+
+    /// FiSH keys live in the settings as "network<US>target<US>cbc:key"
+    /// entries under fish/keys; the session holds the current network's.
+    [[nodiscard]] static QString fishNetworkId(ServerConnection* server);
+    void ensureFishKeys(ServerConnection* server);
+    void storeFishKey(ServerConnection* server, const QString& target, const fish::Key* key);
     void cmdOn(const QString& target, const QString& rest);
     void cmdScripts(const QString& target, const QString& rest);
 
@@ -595,6 +606,8 @@ private:
     /// of one event to its IRCv3 server-time and cleared after. Invalid means
     /// "stamp as now" — the common case, and every case outside onEvent.
     QDateTime nextLineTime_;
+    /// Like nextLineTime_: whether the event being shown arrived encrypted.
+    bool nextLineEncrypted_ = false;
 
     // What the Connect dialog opens with next time — the last thing that was
     // asked for, so a failed attempt can be corrected rather than retyped.

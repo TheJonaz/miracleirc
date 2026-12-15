@@ -81,6 +81,10 @@ std::string describe(const Event& event) {
                        (e.args.empty() ? "" : " " + e.args);
             } else if constexpr (std::is_same_v<T, ServerError>) {
                 return "server error: " + e.text;
+            } else if constexpr (std::is_same_v<T, FishKeyExchanged>) {
+                return "[fish] key exchanged with " + e.nick + (e.key.cbc ? " (cbc)" : " (ecb)");
+            } else if constexpr (std::is_same_v<T, FishKeyExchangeFailed>) {
+                return "[fish] key exchange with " + e.nick + " failed: " + e.reason;
             } else {
                 return "unknown event";
             }

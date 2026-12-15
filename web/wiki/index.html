@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Miracle IRC Wiki — every feature, explained</title>
-<meta name="description" content="The Miracle IRC wiki: installing, connecting, bouncers, every command, channel operator tools, themes, sharing, scripting, logging, updates and the phone app.">
+<meta name="description" content="The Miracle IRC wiki: installing, connecting, bouncers, every command, channel operator tools, themes, sharing, FiSH encryption, scripting, logging, updates and the phone app.">
 <link rel="canonical" href="https://miracle.thern.io/wiki/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%2317213b'/%3E%3Cg stroke='%23eef2fb' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M14 8 L12 24'/%3E%3Cpath d='M21 8 L19 24'/%3E%3Cpath d='M8 13 L24 13'/%3E%3Cpath d='M7 19 L23 19'/%3E%3C/g%3E%3Cpath d='M25 4 c.6 3.4 1.4 4.2 4.8 4.8 c-3.4.6-4.2 1.4-4.8 4.8 c-.6-3.4-1.4-4.2-4.8-4.8 c3.4-.6 4.2-1.4 4.8-4.8z' fill='%23ef9a15'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -353,6 +353,7 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/unignore &lt;nick|mask&gt;</td><td>Stop ignoring someone.</td></tr>
     <tr><td>/dcc send &lt;nick&gt; [file]</td><td>Send a file directly to someone; without a file a picker opens.</td></tr>
     <tr><td>/alias, /unalias, /on, /scripts</td><td>See <a href="#scripting">Scripting</a>.</td></tr>
+    <tr><td>/setkey, /delkey, /showkey, /keyx</td><td>See <a href="#fish">Encryption (FiSH)</a>.</td></tr>
     <tr><td>/raw &lt;line&gt;</td><td>Send a protocol line exactly as typed. Alias <code>/quote</code>.</td></tr>
     <tr><td>/help [command]</td><td>List the commands, or explain one.</td></tr>
   </table></div>
@@ -482,20 +483,47 @@ build/apps/miracle/miracle</code></pre>
 </article>
 
 <!-- ============================================================ -->
+<article id="fish" data-title="Encryption (FiSH)">
+  <h2><span class="num">17</span>Encryption (FiSH)</h2>
+  <p>Miracle IRC speaks FiSH, the Blowfish encryption used by FiSH-irssi, mIRC's fish10, HexChat and WeeChat's fish.py, so you can talk encrypted with people on any of them. The server, and anyone reading its logs, sees only <code>+OK …</code>.</p>
+  <h3>A shared key for a channel or a person</h3>
+  <pre><code>/setkey #secret cbc:correct-horse-battery
+/setkey bob cbc:our-own-key</code></pre>
+  <p>In the channel's or query's own window, <code>/setkey &lt;key&gt;</code> is enough. Everyone in the channel needs the same key. From then on what you say there goes out encrypted, and FiSH lines from there are decrypted, with a 🔒 after the time on every encrypted line.</p>
+  <h3>Agreeing a key with one person</h3>
+  <p><code>/keyx bob</code> runs a DH1080 key exchange with Bob's client. No key is ever typed or sent, and both of you end up with the same one. When someone else starts an exchange with you, the client answers by itself and tells you so.</p>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/setkey [#channel|nick] &lt;key&gt;</td><td>Encrypt there with this key. <code>cbc:</code> (the default) or <code>ecb:</code> in front picks the mode.</td></tr>
+    <tr><td>/setkey</td><td>List who has a key on this network. The keys themselves are not shown.</td></tr>
+    <tr><td>/delkey [#channel|nick]</td><td>Stop encrypting there.</td></tr>
+    <tr><td>/showkey [#channel|nick]</td><td>Show the key, to you only, so you can give it to someone.</td></tr>
+    <tr><td>/keyx [-ecb] [nick]</td><td>Agree on a key with someone using DH1080.</td></tr>
+    <tr><td>+p &lt;text&gt;</td><td>Send this one line unencrypted.</td></tr>
+  </table></div>
+  <ul>
+    <li><b>CBC or ECB.</b> CBC is the default and the one to use. ECB is the original FiSH mode and repeats itself: the same line always encrypts the same way. Use it only with clients that cannot do CBC. Incoming lines are read in whichever mode they were written.</li>
+    <li>Messages, <code>/me</code> actions, notices and topics are encrypted. Long lines are split so that nothing is cut off.</li>
+    <li>Keys are kept per network in the settings file, which only you can read.</li>
+  </ul>
+  <div class="note"><b>What FiSH protects, and what it does not:</b> it keeps your words away from the server, bouncers, and anyone reading logs. A DH1080 exchange does not check who is on the other end, so someone who can alter traffic, like a malicious server, could sit in the middle. For anything truly sensitive, exchange the key face to face or over another channel and use <code>/setkey</code>.</div>
+</article>
+
+<!-- ============================================================ -->
 <article id="logging" data-title="Logging">
-  <h2><span class="num">17</span>Logging</h2>
+  <h2><span class="num">18</span>Logging</h2>
   <p>Switch logging on under <span class="path">Settings → General</span>, with separate switches for channels, private queries and server windows. The folder is shown with a button that opens it. Logs are written to <span class="path">~/.config/MiracleIRC/logs/&lt;network&gt;/&lt;window&gt;.log</span> and are readable by you only.</p>
 </article>
 
 <!-- ============================================================ -->
 <article id="ident" data-title="Ident (port 113)">
-  <h2><span class="num">18</span>Ident (port 113)</h2>
+  <h2><span class="num">19</span>Ident (port 113)</h2>
   <p>Without an ident daemon the client still works; your user name just gets a <code>~</code> in front. <span class="path">Settings → Connect → Identd</span> reports whether a daemon is installed, whether its service is enabled and running, and whether anything is actually listening on port 113. It can install or enable <code>oidentd</code> for you through <code>pkexec</code>, and shows the exact command before it runs. On FreeBSD it offers <code>pkg install oidentd</code>.</p>
 </article>
 
 <!-- ============================================================ -->
 <article id="updates" data-title="Updates, autostart & About">
-  <h2><span class="num">19</span>Updates, autostart and About</h2>
+  <h2><span class="num">20</span>Updates, autostart and About</h2>
   <h3>Quiet update check</h3>
   <p>A few seconds after start, and then once an hour, the client reads the apt repository's index. If a genuinely newer build exists, a clickable mark appears in the status bar, never a popup. Clicking it downloads the package (progress in the mark), checks its SHA-256, installs it through <code>pkexec</code> and then asks whether to restart. It only accepts https and a package on the same host as the index. Self-update is for the Debian package; Fedora and FreeBSD update through dnf and the installer.</p>
   <h3>Start with the session</h3>
@@ -506,7 +534,7 @@ build/apps/miracle/miracle</code></pre>
 
 <!-- ============================================================ -->
 <article id="mobile" data-title="The phone app">
-  <h2><span class="num">20</span>The phone app</h2>
+  <h2><span class="num">21</span>The phone app</h2>
   <p>MiracleIRC for phones is a Qt Quick client for Android, built on the same protocol core as the desktop.</p>
   <ul>
     <li>Every network in one list with unread counts; channels and private messages.</li>
@@ -520,7 +548,7 @@ build/apps/miracle/miracle</code></pre>
 
 <!-- ============================================================ -->
 <article id="files" data-title="Files & security">
-  <h2><span class="num">21</span>Files and security</h2>
+  <h2><span class="num">22</span>Files and security</h2>
   <div class="tablebox"><table>
     <tr><th>Path</th><th>What is in it</th></tr>
     <tr><td>~/.config/MiracleIRC/MiracleIRC.conf</td><td>All settings: networks, theme, favourites, highlights, ignore, auto-op, aliases.</td></tr>

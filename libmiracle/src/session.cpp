@@ -6,6 +6,7 @@
 #include <cctype>
 #include <ctime>
 
+#include "miracle/casemap.h"
 #include "miracle/parser.h"
 
 namespace miracle {
@@ -226,7 +227,10 @@ void Session::onLine(std::string_view line) {
     if (!bus_.publish(ev::RawIn{result.message})) {
         return;
     }
-    handle(result.message);
+    Message message = result.message;
+    incomingEncrypted_ = decryptIncoming(message);
+    handle(message);
+    incomingEncrypted_ = false;
 }
 
 void Session::onDisconnected(std::string reason) {
@@ -635,7 +639,7 @@ void Session::handleTopicNumeric(const Message& message) {
         channel->setTopic(std::string(message.param(2)));
     }
     bus_.publish(ev::TopicChanged{Prefix{}, channelName, std::string(message.param(2)),
-                                  serverTime(message)});
+                                  serverTime(message), incomingEncrypted_});
 }
 
 void Session::handleJoin(const Message& message) {
@@ -727,7 +731,8 @@ void Session::handleTopic(const Message& message) {
     if (Channel* channel = network_.channel(channelName)) {
         channel->setTopic(topic);
     }
-    bus_.publish(ev::TopicChanged{message.prefix, channelName, topic, serverTime(message)});
+    bus_.publish(ev::TopicChanged{message.prefix, channelName, topic, serverTime(message),
+                                  incomingEncrypted_});
 }
 
 void Session::handleMode(const Message& message) {
@@ -815,9 +820,11 @@ void Session::handlePrivmsg(const Message& message) {
     const std::string body = isAction ? actionText : std::string(text);
 
     if (network_.isChannel(target)) {
-        bus_.publish(ev::ChannelMessage{message.prefix, target, body, isAction, serverTime(message)});
+        bus_.publish(ev::ChannelMessage{message.prefix, target, body, isAction, serverTime(message),
+                                        incomingEncrypted_});
     } else {
-        bus_.publish(ev::PrivateMessage{message.prefix, body, isAction, serverTime(message)});
+        bus_.publish(ev::PrivateMessage{message.prefix, body, isAction, serverTime(message),
+                                        incomingEncrypted_});
     }
 }
 
@@ -877,6 +884,14 @@ void Session::handleNotice(const Message& message) {
     if (message.params.size() < 2) {
         return;
     }
+    // A FiSH key exchange is a NOTICE sent to us, never to a channel. It is
+    // carried out here and not shown: the public keys are noise to a reader.
+    if (!message.prefix.nick.empty() && !network_.isChannel(message.param(0))) {
+        if (const auto exchange = fish::parseKeyExchange(message.param(1))) {
+            handleKeyExchange(message.prefix.nick, *exchange);
+            return;
+        }
+    }
     // A CTCP reply arrives as a NOTICE wrapped in \001 — the answer to a
     // request we sent — and is shown as a reply, not as a notice.
     if (const std::string_view payload = unwrapCtcp(message.param(1)); !payload.empty()) {
@@ -885,7 +900,8 @@ void Session::handleNotice(const Message& message) {
         return;
     }
     bus_.publish(ev::NoticeMessage{message.prefix, std::string(message.param(0)),
-                                   std::string(message.param(1)), serverTime(message)});
+                                   std::string(message.param(1)), serverTime(message),
+                                   incomingEncrypted_});
 }
 
 void Session::handleChgHost(const Message& message) {
@@ -933,7 +949,202 @@ void Session::handleAccount(const Message& message) {
 // --- outbound -------------------------------------------------------------
 
 bool Session::send(Message message) {
+    if (auto lines = encryptOutgoing(message)) {
+        if (lines->empty()) {
+            bus_.publish(ev::ServerError{
+                "not sent: no random source to encrypt with for " + std::string(message.param(0))});
+            return false;
+        }
+        bool sent = true;
+        for (Message& line : *lines) {
+            sent = bus_.publish(ev::RawOut{std::move(line)}) && sent;
+        }
+        return sent;
+    }
     return bus_.publish(ev::RawOut{std::move(message)});
+}
+
+// --- FiSH ------------------------------------------------------------------
+
+std::string Session::foldTarget(std::string_view target) const {
+    return fold(target, network_.caseMapping());
+}
+
+void Session::setFishKey(std::string_view target, fish::Key key) {
+    fishKeys_[foldTarget(target)] = FishEntry{std::string(target), std::move(key)};
+}
+
+bool Session::removeFishKey(std::string_view target) {
+    return fishKeys_.erase(foldTarget(target)) > 0;
+}
+
+const fish::Key* Session::fishKey(std::string_view target) const {
+    const auto it = fishKeys_.find(foldTarget(target));
+    return it == fishKeys_.end() ? nullptr : &it->second.key;
+}
+
+std::optional<std::vector<Message>> Session::encryptOutgoing(const Message& message) {
+    std::size_t textIndex = 0;
+    if (message.command == "PRIVMSG" || message.command == "NOTICE" ||
+        message.command == "TOPIC") {
+        textIndex = 1;
+    } else {
+        return std::nullopt;
+    }
+    if (message.params.size() != 2 || message.params[1].empty()) {
+        return std::nullopt;  // a bare TOPIC asks; it says nothing to encrypt
+    }
+    const fish::Key* key = fishKey(message.params[0]);
+    if (key == nullptr) {
+        return std::nullopt;
+    }
+    const std::string& text = message.params[textIndex];
+
+    // "+p " says: this one in the clear. FiSH-irssi's convention.
+    if (text.size() > 3 && (text[0] == '+') && (text[1] == 'p' || text[1] == 'P') && text[2] == ' ') {
+        Message plain = message;
+        plain.params[textIndex] = text.substr(3);
+        return std::vector<Message>{std::move(plain)};
+    }
+    // Already ciphertext, a key exchange, or a CTCP other than ACTION: as is.
+    if (fish::isEncrypted(text) || text.rfind("DH1080_", 0) == 0) {
+        return std::nullopt;
+    }
+    std::string body = text;
+    bool action = false;
+    if (body.front() == kCtcpDelimiter) {
+        const std::string actionOpen = std::string(1, kCtcpDelimiter) + std::string(kActionPrefix);
+        if (body.rfind(actionOpen, 0) != 0) {
+            return std::nullopt;
+        }
+        action = true;
+        body = body.substr(actionOpen.size());
+        if (!body.empty() && body.back() == kCtcpDelimiter) {
+            body.pop_back();
+        }
+    }
+
+    if (key->cbc && !random_) {
+        return std::vector<Message>{};
+    }
+    std::vector<std::string> pieces = fish::split(body, fish::kMaxPlainBytes);
+    if (message.command == "TOPIC") {
+        pieces.resize(1);  // a topic is one line; the server cuts the rest anyway
+    }
+    std::vector<Message> lines;
+    for (const std::string& piece : pieces) {
+        std::array<std::uint8_t, 8> iv{};
+        if (key->cbc) {
+            random_(iv.data(), iv.size());
+        }
+        std::string wire = fish::encrypt(*key, piece, iv);
+        if (action) {
+            wire = std::string(1, kCtcpDelimiter) + std::string(kActionPrefix) + wire + kCtcpDelimiter;
+        }
+        Message line = message;
+        line.params[textIndex] = std::move(wire);
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
+bool Session::decryptIncoming(Message& message) const {
+    if (fishKeys_.empty()) {
+        return false;
+    }
+    std::size_t textIndex = 0;
+    std::string keyTarget;
+    if ((message.command == "PRIVMSG" || message.command == "NOTICE") &&
+        message.params.size() >= 2) {
+        textIndex = 1;
+        // A channel's key for a channel line; the sender's for a private one.
+        keyTarget = network_.isChannel(message.params[0]) ? message.params[0]
+                                                          : message.prefix.nick;
+    } else if (message.command == "TOPIC" && message.params.size() >= 2) {
+        textIndex = 1;
+        keyTarget = message.params[0];
+    } else if (message.command == "332" && message.params.size() >= 3) {
+        textIndex = 2;
+        keyTarget = message.params[1];
+    } else {
+        return false;
+    }
+    const fish::Key* key = fishKey(keyTarget);
+    if (key == nullptr) {
+        return false;
+    }
+
+    std::string& text = message.params[textIndex];
+    const std::string actionOpen = std::string(1, kCtcpDelimiter) + std::string(kActionPrefix);
+    if (text.rfind(actionOpen, 0) == 0) {
+        std::string inner = text.substr(actionOpen.size());
+        if (!inner.empty() && inner.back() == kCtcpDelimiter) {
+            inner.pop_back();
+        }
+        if (const auto plain = fish::decrypt(key->secret, inner)) {
+            text = actionOpen + *plain + kCtcpDelimiter;
+            return true;
+        }
+        return false;
+    }
+    if (const auto plain = fish::decrypt(key->secret, text)) {
+        text = *plain;
+        // Some clients encrypt the whole CTCP; the closing \001 may be gone.
+        if (text.rfind(actionOpen, 0) == 0 && text.back() != kCtcpDelimiter) {
+            text.push_back(kCtcpDelimiter);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool Session::startKeyExchange(std::string_view nick, bool cbc) {
+    if (!random_ || nick.empty() || network_.isChannel(nick)) {
+        return false;
+    }
+    std::vector<std::uint8_t> secret(135);
+    random_(secret.data(), secret.size());
+    auto ours = std::make_unique<fish::Dh1080>(secret);
+    const std::string line = fish::formatKeyExchange({true, ours->publicKey(), cbc});
+    pendingExchanges_[foldTarget(nick)] = {std::move(ours), cbc};
+    return notice(nick, line);
+}
+
+void Session::handleKeyExchange(const std::string& nick, const fish::KeyExchangeMessage& exchange) {
+    if (exchange.init) {
+        if (!random_) {
+            bus_.publish(ev::FishKeyExchangeFailed{nick, "no random source"});
+            return;
+        }
+        std::vector<std::uint8_t> secret(135);
+        random_(secret.data(), secret.size());
+        const fish::Dh1080 ours(secret);
+        const auto shared = ours.sharedKey(exchange.publicKey);
+        if (!shared) {
+            bus_.publish(ev::FishKeyExchangeFailed{nick, "their public key is not valid"});
+            return;
+        }
+        notice(nick, fish::formatKeyExchange({false, ours.publicKey(), exchange.cbc}));
+        fish::Key key{*shared, exchange.cbc};
+        setFishKey(nick, key);
+        bus_.publish(ev::FishKeyExchanged{nick, std::move(key), false});
+        return;
+    }
+
+    const auto pending = pendingExchanges_.find(foldTarget(nick));
+    if (pending == pendingExchanges_.end()) {
+        bus_.publish(ev::FishKeyExchangeFailed{nick, "a DH1080_FINISH nobody asked for"});
+        return;
+    }
+    const auto shared = pending->second.first->sharedKey(exchange.publicKey);
+    pendingExchanges_.erase(pending);
+    if (!shared) {
+        bus_.publish(ev::FishKeyExchangeFailed{nick, "their public key is not valid"});
+        return;
+    }
+    fish::Key key{*shared, exchange.cbc};
+    setFishKey(nick, key);
+    bus_.publish(ev::FishKeyExchanged{nick, std::move(key), true});
 }
 
 bool Session::sendCommand(std::string command, std::vector<std::string> params, bool trailing) {

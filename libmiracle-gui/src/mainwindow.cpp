@@ -1809,6 +1809,15 @@ void MainWindow::appendTo(ServerConnection* server, const QString& target, LineK
                         : prefixes;
     line.detectLinks = detectLinks;
     line.body = formatted(text);
+    // A line that arrived encrypted, or one of ours that went out encrypted —
+    // which it did if this window has a key and the line was not "+p ".
+    const bool ownLine = kind == LineKind::OwnMessage ||
+                         (kind == LineKind::Action && server != nullptr &&
+                          source == qs(server->session().network().myNick()));
+    line.encrypted = nextLineEncrypted_ ||
+                     (ownLine && server != nullptr && !target.isEmpty() &&
+                      server->session().fishKey(target.toStdString()) != nullptr &&
+                      !text.startsWith(QStringLiteral("+p "), Qt::CaseInsensitive));
     // What someone else says, or does, to or about you. Our own lines never
     // count: saying your own name is not news.
     const bool mention = (kind == LineKind::Message || kind == LineKind::Action) &&
@@ -1982,6 +1991,14 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
             // server-time when it has one; appendTo reads this. Cleared after
             // the visit so anything appended outside an event stamps as now.
             nextLineTime_ = eventTimeOf(e);
+            if constexpr (requires { e.encrypted; }) {
+                nextLineEncrypted_ = e.encrypted;
+            } else {
+                nextLineEncrypted_ = false;
+            }
+            if constexpr (!std::is_same_v<T, RawIn> && !std::is_same_v<T, RawOut>) {
+                ensureFishKeys(server);
+            }
 
             if constexpr (std::is_same_v<T, Connecting>) {
                 appendTo(server, kStatusKey, LineKind::Server, QString(),
@@ -2359,6 +2376,22 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
 
             } else if constexpr (std::is_same_v<T, ServerError>) {
                 appendTo(server, kStatusKey, LineKind::Error, QString(), qs(e.text));
+
+            } else if constexpr (std::is_same_v<T, FishKeyExchanged>) {
+                storeFishKey(server, qs(e.nick), &e.key);
+                const QString where = findWindow(server, qs(e.nick)) ? qs(e.nick) : kStatusKey;
+                appendTo(server, where, LineKind::Server, QString(),
+                         e.initiatedByUs
+                             ? tr("FiSH: agreed a key with %1 (%2). What you say to them is encrypted.")
+                                   .arg(qs(e.nick), e.key.cbc ? tr("CBC") : tr("ECB"))
+                             : tr("FiSH: %1 started a key exchange; their key is now in use (%2). "
+                                  "Any key you had for them was replaced.")
+                                   .arg(qs(e.nick), e.key.cbc ? tr("CBC") : tr("ECB")));
+
+            } else if constexpr (std::is_same_v<T, FishKeyExchangeFailed>) {
+                const QString where = findWindow(server, qs(e.nick)) ? qs(e.nick) : kStatusKey;
+                appendTo(server, where, LineKind::Error, QString(),
+                         tr("FiSH: key exchange with %1 failed — %2.").arg(qs(e.nick), qs(e.reason)));
             }
             // RawIn and RawOut are deliberately not displayed here; the
             // headless client is where the wire form belongs.
@@ -2366,6 +2399,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
         event);
 
     nextLineTime_ = QDateTime();  // back to "stamp as now" between events
+    nextLineEncrypted_ = false;
 }
 
 // --- input ----------------------------------------------------------------
@@ -2479,6 +2513,13 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"on", "/on TEXT <match> <command>", "run a command when a message matches",
          &MainWindow::cmdOn},
         {"scripts", "/scripts", "list aliases and event handlers", &MainWindow::cmdScripts},
+        {"setkey", "/setkey [#channel|nick] <[cbc:|ecb:]key>",
+         "encrypt with FiSH (Blowfish) here; bare lists who has a key", &MainWindow::cmdSetKey},
+        {"delkey", "/delkey [#channel|nick]", "stop encrypting with FiSH", &MainWindow::cmdDelKey},
+        {"showkey", "/showkey [#channel|nick]", "show the FiSH key, to you only",
+         &MainWindow::cmdShowKey},
+        {"keyx", "/keyx [-ecb] [nick]", "agree on a FiSH key with someone (DH1080)",
+         &MainWindow::cmdKeyx},
         {"help", "/help [command]", "list the commands, or explain one",
          &MainWindow::cmdHelp},
         {"raw quote", "/raw <line>", "send a protocol line as typed", &MainWindow::cmdRaw},
@@ -3795,6 +3836,182 @@ void MainWindow::cmdUnalias(const QString& target, const QString& rest) {
     } else {
         appendTo(target, LineKind::Error, QString(), tr("No such alias: /%1").arg(key));
     }
+}
+
+// --- FiSH -----------------------------------------------------------------
+
+QString MainWindow::fishNetworkId(ServerConnection* server) {
+    const QString name = qs(std::string(server->session().network().name()));
+    return name.isEmpty() ? server->host : name;
+}
+
+void MainWindow::ensureFishKeys(ServerConnection* server) {
+    if (server == nullptr) {
+        return;
+    }
+    const QString id = fishNetworkId(server);
+    if (id.isEmpty() || id == server->fishLoadedFor) {
+        return;
+    }
+    server->fishLoadedFor = id;
+    Session& session = server->session();
+    std::vector<std::string> held;
+    for (const auto& [folded, entry] : session.fishKeys()) {
+        held.push_back(entry.target);
+    }
+    for (const std::string& target : held) {
+        session.removeFishKey(target);
+    }
+    const QChar sep(0x1f);
+    for (const QString& entry : QSettings().value(QStringLiteral("fish/keys")).toStringList()) {
+        const QStringList parts = entry.split(sep);
+        if (parts.size() != 3 || parts[0] != id) {
+            continue;
+        }
+        if (const auto key = fish::parseKey(parts[2].toStdString())) {
+            session.setFishKey(parts[1].toStdString(), *key);
+        }
+    }
+}
+
+void MainWindow::storeFishKey(ServerConnection* server, const QString& target,
+                              const fish::Key* key) {
+    const QString id = fishNetworkId(server);
+    const QChar sep(0x1f);
+    QSettings settings;
+    QStringList entries = settings.value(QStringLiteral("fish/keys")).toStringList();
+    const QString folded = qs(fold(target.toStdString(), server->session().network().caseMapping()));
+    entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                 [&](const QString& entry) {
+                                     const QStringList parts = entry.split(sep);
+                                     return parts.size() == 3 && parts[0] == id &&
+                                            qs(fold(parts[1].toStdString(),
+                                                    server->session().network().caseMapping())) ==
+                                                folded;
+                                 }),
+                  entries.end());
+    if (key != nullptr) {
+        entries.append(id + sep + target + sep + qs(key->typed()));
+    }
+    settings.setValue(QStringLiteral("fish/keys"), entries);
+}
+
+void MainWindow::cmdSetKey(const QString& target, const QString& rest) {
+    if (active_ == nullptr) {
+        return;
+    }
+    ensureFishKeys(active_);
+    const QStringList words = rest.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    Session& session = active_->session();
+
+    if (words.isEmpty()) {
+        // Bare: who has a key on this network. Never the keys themselves.
+        if (session.fishKeys().empty()) {
+            appendTo(target, LineKind::Server, QString(), tr("No FiSH keys on this network."));
+            return;
+        }
+        QStringList names;
+        for (const auto& [folded, entry] : session.fishKeys()) {
+            names << QStringLiteral("%1 (%2)").arg(qs(entry.target),
+                                                    entry.key.cbc ? tr("CBC") : tr("ECB"));
+        }
+        appendTo(target, LineKind::Server, QString(), tr("FiSH keys: %1").arg(names.join(QStringLiteral(", "))));
+        return;
+    }
+
+    QString where = target;
+    QString typed = words.first();
+    if (words.size() >= 2) {
+        where = words.at(0);
+        typed = words.mid(1).join(QLatin1Char(' '));
+    }
+    if (where.isEmpty()) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("Which channel or nick? /setkey #channel <key>, or use it in that window."));
+        return;
+    }
+    const auto key = fish::parseKey(typed.toStdString());
+    if (!key) {
+        usageError(target, QStringLiteral("setkey"));
+        return;
+    }
+    session.setFishKey(where.toStdString(), *key);
+    storeFishKey(active_, where, &*key);
+    appendTo(target, LineKind::Server, QString(),
+             tr("FiSH: what you say in %1 is now encrypted (%2). Lines from there in FiSH are "
+                "decrypted with the same key.")
+                 .arg(where, key->cbc ? tr("CBC") : tr("ECB")));
+    if (!key->cbc) {
+        appendTo(target, LineKind::Server, QString(),
+                 tr("ECB repeats itself: the same line always encrypts the same way. Use it only "
+                    "with clients that cannot do CBC."));
+    }
+}
+
+void MainWindow::cmdDelKey(const QString& target, const QString& rest) {
+    if (active_ == nullptr) {
+        return;
+    }
+    ensureFishKeys(active_);
+    const QString where = rest.trimmed().isEmpty() ? target : rest.trimmed();
+    if (where.isEmpty()) {
+        usageError(target, QStringLiteral("delkey"));
+        return;
+    }
+    if (!active_->session().removeFishKey(where.toStdString())) {
+        appendTo(target, LineKind::Error, QString(), tr("No FiSH key for %1.").arg(where));
+        return;
+    }
+    storeFishKey(active_, where, nullptr);
+    appendTo(target, LineKind::Server, QString(),
+             tr("FiSH: %1 is no longer encrypted. What you say there now goes in the clear.").arg(where));
+}
+
+void MainWindow::cmdShowKey(const QString& target, const QString& rest) {
+    if (active_ == nullptr) {
+        return;
+    }
+    ensureFishKeys(active_);
+    const QString where = rest.trimmed().isEmpty() ? target : rest.trimmed();
+    if (where.isEmpty()) {
+        usageError(target, QStringLiteral("showkey"));
+        return;
+    }
+    const fish::Key* key = active_->session().fishKey(where.toStdString());
+    if (key == nullptr) {
+        appendTo(target, LineKind::Error, QString(), tr("No FiSH key for %1.").arg(where));
+        return;
+    }
+    // Shown, never sent: this is a local line.
+    appendTo(target, LineKind::Server, QString(),
+             tr("FiSH key for %1: %2").arg(where, qs(key->typed())), QString(), false);
+}
+
+void MainWindow::cmdKeyx(const QString& target, const QString& rest) {
+    if (active_ == nullptr) {
+        return;
+    }
+    ensureFishKeys(active_);
+    QStringList words = rest.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    bool cbc = true;
+    if (!words.isEmpty() && words.first().compare(QStringLiteral("-ecb"), Qt::CaseInsensitive) == 0) {
+        cbc = false;
+        words.removeFirst();
+    }
+    const QString nick = words.isEmpty() ? target : words.first();
+    if (nick.isEmpty() || active_->session().network().isChannel(nick.toStdString())) {
+        appendTo(target, LineKind::Error, QString(),
+                 tr("A key exchange is with one person: /keyx <nick>, or use it in their query. "
+                    "For a channel, agree on a key and /setkey it."));
+        return;
+    }
+    if (!active_->session().startKeyExchange(nick.toStdString(), cbc)) {
+        appendTo(target, LineKind::Error, QString(), tr("Could not start a key exchange."));
+        return;
+    }
+    appendTo(target, LineKind::Server, QString(),
+             tr("FiSH: key exchange sent to %1 (%2); waiting for their client to answer.")
+                 .arg(nick, cbc ? tr("CBC") : tr("ECB")));
 }
 
 void MainWindow::cmdOn(const QString& target, const QString& rest) {

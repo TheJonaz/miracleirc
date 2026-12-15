@@ -188,6 +188,10 @@ void ChatView::buildEntry(Entry& entry) const {
         text += stamp;
     }
 
+    if (line.encrypted) {
+        text += QStringLiteral("\U0001F512 ");
+    }
+
     const QString marker = prefixFor(line.kind);
     if (!marker.isEmpty()) {
         QTextCharFormat format;

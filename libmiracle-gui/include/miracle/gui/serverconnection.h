@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QList>
+#include <QRandomGenerator>
 #include <QString>
 #include <QStringList>
 
@@ -29,7 +30,14 @@ namespace miracle::gui {
 class ServerConnection {
 public:
     explicit ServerConnection(SessionConfig config)
-        : session_(bus_, std::move(config)), connection_(bus_, session_) {}
+        : session_(bus_, std::move(config)), connection_(bus_, session_) {
+        // FiSH's IVs and DH1080 keys: the operating system's CSPRNG.
+        session_.setRandomSource([](std::uint8_t* data, std::size_t size) {
+            for (std::size_t i = 0; i < size; ++i) {
+                data[i] = static_cast<std::uint8_t>(QRandomGenerator::system()->generate());
+            }
+        });
+    }
 
     ServerConnection(const ServerConnection&) = delete;
     ServerConnection& operator=(const ServerConnection&) = delete;
@@ -74,6 +82,11 @@ public:
     /// against — a fresh connect, or a network that never announced a name.
     /// Guards the restored joins: see MainWindow's Registered handler.
     QString expectedNetwork;
+
+    /// The network whose FiSH keys are loaded into the session: its announced
+    /// name once known, the host before that. Keys are kept per network, so
+    /// "#chan" on one is not "#chan" on another.
+    QString fishLoadedFor;
 
     /// Channels to join once this network finishes registering. Per-network,
     /// because several networks can be registering at once on startup — a

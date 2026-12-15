@@ -41,6 +41,9 @@ struct ChatLine {
     /// Half a line of air under this one. What sets a block — a whois reply —
     /// apart from the conversation around it.
     bool padBelow = false;
+
+    /// Arrived FiSH-encrypted, or went out that way: a padlock after the time.
+    bool encrypted = false;
 };
 
 /// The scrollback view.

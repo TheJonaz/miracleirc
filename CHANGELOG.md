@@ -58,6 +58,19 @@ client assumes and how to report a problem.
 
 ### Added
 
+- **FiSH encryption**, compatible with FiSH-irssi, mIRC's fish10, HexChat and
+  WeeChat's fish.py. `/setkey [#channel|nick] <key>` encrypts what you say
+  there, and lines that arrive in FiSH form are decrypted before anything
+  else sees them — highlights, `/on TEXT` and the log all get the plain text.
+  Messages, actions, notices and topics are covered; a line starting with
+  `+p ` goes out in the clear. CBC is the default, `ecb:` in front of a key
+  picks the old mode, and either is read whatever the key says. `/keyx <nick>`
+  agrees on a key with DH1080, and answers someone else's exchange by itself.
+  `/delkey` and `/showkey` do what they say; a bare `/setkey` lists who has a
+  key. Encrypted lines carry a padlock. Keys are kept per network in the
+  owner-only settings file. Blowfish, SHA-256 and the 1080-bit arithmetic are
+  written in libmiracle and tested against published vectors and an
+  independent implementation. Long lines are split so that nothing is cut.
 - **A Transparent theme**, under Settings → Themes and as `--transparent`:
   every panel is smoked glass over the desktop, at most 55% solid, with
   near-white text and bright per-nick colours that stay legible over any

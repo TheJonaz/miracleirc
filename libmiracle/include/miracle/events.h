@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "miracle/fish.h"
 #include "miracle/message.h"
 
 namespace miracle::ev {
@@ -55,6 +56,7 @@ struct ChannelMessage {
     std::string text;
     bool action = false;  ///< True for CTCP ACTION, i.e. /me.
     std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
+    bool encrypted = false;  ///< Arrived FiSH-encrypted and was decrypted.
 };
 
 struct PrivateMessage {
@@ -62,6 +64,7 @@ struct PrivateMessage {
     std::string text;
     bool action = false;
     std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
+    bool encrypted = false;  ///< Arrived FiSH-encrypted and was decrypted.
 };
 
 struct NoticeMessage {
@@ -69,6 +72,7 @@ struct NoticeMessage {
     std::string target;  ///< Channel or our own nick.
     std::string text;
     std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
+    bool encrypted = false;  ///< Arrived FiSH-encrypted and was decrypted.
 };
 
 /// A CTCP request other than ACTION — VERSION, PING, TIME, DCC and the rest.
@@ -134,6 +138,7 @@ struct TopicChanged {
     std::string channel;
     std::string topic;
     std::string time;  ///< IRCv3 server-time tag (ISO 8601), empty if absent.
+    bool encrypted = false;  ///< Arrived FiSH-encrypted and was decrypted.
 };
 
 struct ModesChanged {
@@ -163,6 +168,21 @@ struct CapabilitiesChanged {
     std::vector<std::string> enabled;
 };
 
+/// A DH1080 key exchange finished and the key is now in use for `nick`.
+/// `initiatedByUs` is false when the peer started it, which also means a key
+/// we held for them may just have been replaced.
+struct FishKeyExchanged {
+    std::string nick;
+    fish::Key key;
+    bool initiatedByUs = false;
+};
+
+/// A DH1080 key exchange could not be completed.
+struct FishKeyExchangeFailed {
+    std::string nick;
+    std::string reason;
+};
+
 /// A server ERROR line, which always precedes a disconnection.
 struct ServerError {
     std::string text;
@@ -171,7 +191,8 @@ struct ServerError {
 using Event = std::variant<Connecting, Connected, Registered, Disconnected, RawIn, RawOut,
                            ChannelMessage, PrivateMessage, NoticeMessage, CtcpRequest, CtcpReply,
                            Joined, Parted, Kicked, Quit, NickChanged, TopicChanged, ModesChanged,
-                           NamesComplete, Numeric, CapabilitiesChanged, ServerError>;
+                           NamesComplete, Numeric, CapabilitiesChanged, ServerError,
+                           FishKeyExchanged, FishKeyExchangeFailed>;
 
 /// A one-line rendering, for logs and the headless client.
 [[nodiscard]] std::string describe(const Event& event);

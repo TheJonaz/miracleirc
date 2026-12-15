@@ -56,6 +56,11 @@ server replies — as untrusted, and these are the lines it holds:
   does not check the repository's signature the way `apt` itself does. If you
   would rather rely on that signature, add the repository to apt and update
   with `apt upgrade` instead.
-- **Scripts are yours.** An `/on TEXT` handler that passes what people say to
-  a command — `/raw $1-`, for instance — does exactly that. Write them with
-  the same care as a shell script that reads its input from the internet.
+- **Scripts are yours.** A script runs with everything the client can do, in
+  your name. Load only scripts you have read or trust. The engine makes sure
+  that what people say is only ever text — a script is parsed once, when it
+  is loaded, and evaluating `$1-` or `%var` never produces code, so there is
+  no `$eval` and `/timer` takes code rather than a string. But a handler that
+  passes what people say to a command — `/raw $1-`, for instance — does
+  exactly that. Write them with the same care as a shell script that reads
+  its input from the internet.

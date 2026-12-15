@@ -3,6 +3,7 @@
 #include "miracle/gui/mainwindow.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -166,58 +167,6 @@ bool globMatch(const QString& pattern, const QString& text) {
         ++p;
     }
     return p == pattern.size();
-}
-
-/// Substitutes the handful of identifiers the scripting foundation knows into
-/// a body: $me, $nick, $chan/$target, $1..$9 (a positional argument), and
-/// $N- (that argument and everything after it). A leading '$$' is treated as
-/// '$'. Anything else beginning with '$' is left untouched.
-QString expandScript(const QString& body, const QStringList& args, const QString& me,
-                     const QString& nick, const QString& target) {
-    QString out;
-    int i = 0;
-    while (i < body.size()) {
-        if (body[i] != QLatin1Char('$')) {
-            out += body[i++];
-            continue;
-        }
-        int j = i + 1;
-        if (j < body.size() && body[j] == QLatin1Char('$')) {
-            ++j;  // $$ — the "required" marker; treated the same here
-        }
-        if (j < body.size() && body[j].isDigit()) {
-            const int start = j;
-            while (j < body.size() && body[j].isDigit()) {
-                ++j;
-            }
-            const int index = body.mid(start, j - start).toInt();
-            const bool range = j < body.size() && body[j] == QLatin1Char('-');
-            if (range) {
-                ++j;
-                out += QStringList(args.mid(index - 1)).join(QLatin1Char(' '));
-            } else {
-                out += (index >= 1 && index <= args.size()) ? args.at(index - 1) : QString();
-            }
-            i = j;
-            continue;
-        }
-        const int start = j;
-        while (j < body.size() && body[j].isLetterOrNumber()) {
-            ++j;
-        }
-        const QString id = body.mid(start, j - start).toLower();
-        if (id == QLatin1String("me")) {
-            out += me;
-        } else if (id == QLatin1String("nick")) {
-            out += nick;
-        } else if (id == QLatin1String("chan") || id == QLatin1String("target")) {
-            out += target;
-        } else {
-            out += body.mid(i, j - i);  // unknown identifier: leave it as written
-        }
-        i = j;
-    }
-    return out;
 }
 
 /// Completes what a person typed to /ban, /ignore or /autoop into a full
@@ -462,18 +411,6 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // Your nick and the other words that highlight a line.
     loadHighlights();
 
-    // Scripting: aliases and on-TEXT handlers defined in earlier runs.
-    settings.beginGroup(QStringLiteral("aliases"));
-    for (const QString& key : settings.childKeys()) {
-        aliases_.insert(key, settings.value(key).toString());
-    }
-    settings.endGroup();
-    for (const QString& entry : settings.value(QStringLiteral("scripts/onText")).toStringList()) {
-        const int sep = entry.indexOf(QLatin1Char('\x1f'));
-        if (sep > 0) {
-            textEvents_.append({entry.left(sep), entry.mid(sep + 1)});
-        }
-    }
 
     // The last server we connected to, if there is one, so Connect can go
     // straight there.
@@ -487,6 +424,10 @@ MainWindow::MainWindow(SessionConfig config, QWidget* parent)
     // Last of all, once every widget that has a say in the layout exists:
     // where the window sat when it was last closed.
     restoreWindowPlacement();
+
+    // Scripts start once the window is up, so what they say on START has a
+    // status window to land in.
+    QTimer::singleShot(0, this, &MainWindow::initScripting);
 }
 
 MainWindow::~MainWindow() {
@@ -688,6 +629,11 @@ void MainWindow::buildMenus() {
             statusClock_->setVisible(on);
         }
     });
+
+    QAction* scriptsAction = view->addAction(tr("Sc&ripts..."));
+    scriptsAction->setShortcut(QKeySequence(Qt::ALT | Qt::Key_R));
+    connect(scriptsAction, &QAction::triggered, this,
+            [this]() { cmdScriptEditor(QString(), QString()); });
 
     QAction* settings = view->addAction(tr("&Settings..."));
     settings->setShortcut(QKeySequence::Preferences);
@@ -1589,6 +1535,9 @@ void MainWindow::closeNetwork(ServerConnection* server) {
     }
 
     server->bus().unsubscribe(server->token);
+    if (scripts_) {
+        scripts_->stopTimers(reinterpret_cast<std::uintptr_t>(server));
+    }
     const bool wasActive = active_ == server;
     for (auto it = servers_.begin(); it != servers_.end(); ++it) {
         if (it->get() == server) {
@@ -2047,17 +1996,20 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 if (!server->perform.isEmpty()) {
                     ServerConnection* previous = active_;
                     active_ = server;
+                    inPerform_ = true;
                     for (const QString& line : server->perform) {
                         if (!line.trimmed().isEmpty()) {
                             handleInput(QString(), line);
                         }
                     }
+                    inPerform_ = false;
                     active_ = previous;
                 }
                 server->reconnectAttempts = 0;  // a clean registration resets the backoff
                 scheduleSessionSave();
                 updateStatusBar();
                 refreshTree();
+                fireScript(server, "CONNECT", scriptContext(server, kStatusKey));
 
             } else if constexpr (std::is_same_v<T, Disconnected>) {
                 setOper(server, false);
@@ -2069,6 +2021,11 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 // down (scheduleReconnect checks server->userQuit).
                 scheduleReconnect(server);
                 scheduleSessionSave();
+                {
+                    script::Context context = scriptContext(server, kStatusKey);
+                    context.args = {e.reason};
+                    fireScript(server, "DISCONNECT", context, qs(e.reason));
+                }
 
             } else if constexpr (std::is_same_v<T, ChannelMessage>) {
                 if (isIgnored(e.from) ||
@@ -2087,17 +2044,24 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                         }
                     }
                 }
+                {
+                    // Scripts see it first, and /haltdef keeps it off the screen.
+                    script::Context context = scriptContext(server, qs(e.channel));
+                    context.nick = e.from.nick;
+                    context.address = e.from.user + "@" + e.from.host;
+                    context.chan = e.channel;
+                    const QString text = qs(e.text);
+                    for (const QString& word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                        context.args.push_back(word.toStdString());
+                    }
+                    if (fireScript(server, e.action ? "ACTION" : "TEXT", context, text)) {
+                        return;
+                    }
+                }
                 appendTo(server, qs(e.channel), e.action ? LineKind::Action : LineKind::Message,
                      qs(e.from.nick), qs(e.text), prefixes);
                 if (!e.action) {
                     checkOperit(server, qs(e.channel), qs(e.from.nick), qs(e.text));
-                }
-                if (!textEvents_.isEmpty() && !e.action) {
-                    // Scripts triggered here act on this message's network.
-                    ServerConnection* previous = active_;
-                    active_ = server;
-                    fireTextEvents(qs(e.channel), qs(e.from.nick), qs(e.text));
-                    active_ = previous;
                 }
 
             } else if constexpr (std::is_same_v<T, PrivateMessage>) {
@@ -2111,24 +2075,47 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 // conversations. Behind the window in front, unless asked
                 // otherwise: the server list marks it, with a count.
                 const QString from = qs(e.from.nick);
+                {
+                    script::Context context = scriptContext(server, from);
+                    context.nick = e.from.nick;
+                    context.address = e.from.user + "@" + e.from.host;
+                    const QString text = qs(e.text);
+                    for (const QString& word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                        context.args.push_back(word.toStdString());
+                    }
+                    if (fireScript(server, e.action ? "ACTION" : "TEXT", context, text)) {
+                        return;
+                    }
+                }
                 if (findWindow(server, from) == nullptr) {
                     const bool raise =
                         QSettings().value(QStringLiteral("routing/raiseQueries"), false).toBool();
                     openWindow(server, from, WindowKind::Query, !raise);
                 }
                 appendTo(server, from, e.action ? LineKind::Action : LineKind::Message, from, qs(e.text));
-                if (!textEvents_.isEmpty() && !e.action) {
-                    ServerConnection* previous = active_;
-                    active_ = server;
-                    fireTextEvents(from, from, qs(e.text));
-                    active_ = previous;
-                }
 
             } else if constexpr (std::is_same_v<T, NoticeMessage>) {
                 if (isIgnored(e.from) ||
                     floodCheck(server, e.from,
                                server->session().network().isChannel(e.target) ? qs(e.target) : kStatusKey)) {
                     return;
+                }
+                {
+                    const bool inChannel = server->session().network().isChannel(e.target);
+                    script::Context context =
+                        scriptContext(server, inChannel ? qs(e.target) : qs(e.from.nick));
+                    context.nick = e.from.nick;
+                    context.address = e.from.user.empty() ? std::string() : e.from.user + "@" + e.from.host;
+                    if (inChannel) {
+                        context.chan = e.target;
+                    }
+                    const QString text = qs(e.text);
+                    for (const QString& word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                        context.args.push_back(word.toStdString());
+                    }
+                    if (fireScript(server, "NOTICE", context, text)) {
+                        return;
+                    }
                 }
                 // A channel notice in its channel. One to you from a person
                 // in the window in front, where it will be read, unless that
@@ -2208,6 +2195,11 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     // user@host beside it unless that is switched off — it
                     // is what tells a regular from someone wearing their nick.
                     // Not hunted for links, since user@host is no address.
+                    script::Context context = scriptContext(server, qs(e.channel));
+                    context.nick = e.who.nick;
+                    context.address = e.who.user + "@" + e.who.host;
+                    context.chan = e.channel;
+                    const bool scriptHalted = fireScript(server, "JOIN", context);
                     const bool showHost =
                         QSettings().value(QStringLiteral("display/joinHosts"), true).toBool() &&
                         !e.who.host.empty();
@@ -2215,9 +2207,11 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                         showHost ? tr("%1 (%2@%3)").arg(qs(e.who.nick), qs(e.who.user),
                                                          qs(e.who.host))
                                  : qs(e.who.nick);
-                    appendTo(server, qs(e.channel), LineKind::Join, QString(),
-                             tr("%1 has joined %2").arg(who, qs(e.channel)), QString(),
-                             false);
+                    if (!scriptHalted) {
+                        appendTo(server, qs(e.channel), LineKind::Join, QString(),
+                                 tr("%1 has joined %2").arg(who, qs(e.channel)), QString(),
+                                 false);
+                    }
                     applyAutoModes(server, qs(e.channel), e.who);
                 }
                 refreshUsers(server, qs(e.channel));
@@ -2232,7 +2226,18 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     // to say, and nowhere it belongs.
                     return;
                 }
-                appendTo(server, qs(e.channel), LineKind::Part, QString(),
+                bool partHalted = false;
+                if (!e.self) {
+                    script::Context context = scriptContext(server, qs(e.channel));
+                    context.nick = e.who.nick;
+                    context.address = e.who.user + "@" + e.who.host;
+                    context.chan = e.channel;
+                    for (const QString& word : qs(e.reason).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                        context.args.push_back(word.toStdString());
+                    }
+                    partHalted = fireScript(server, "PART", context, qs(e.reason));
+                }
+                if (!partHalted) appendTo(server, qs(e.channel), LineKind::Part, QString(),
                      e.reason.empty()
                          ? tr("%1 has left %2").arg(qs(e.who.nick), qs(e.channel))
                          : tr("%1 has left %2 (%3)")
@@ -2244,6 +2249,15 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, Kicked>) {
+                script::Context context = scriptContext(server, qs(e.channel));
+                context.nick = e.by.nick;
+                context.address = e.by.user.empty() ? std::string() : e.by.user + "@" + e.by.host;
+                context.chan = e.channel;
+                context.extra["knick"] = e.who;
+                for (const QString& word : qs(e.reason).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                    context.args.push_back(word.toStdString());
+                }
+                if (!fireScript(server, "KICK", context, qs(e.reason)))
                 appendTo(server, qs(e.channel), LineKind::Kick, QString(),
                      tr("%1 was kicked by %2 (%3)")
                          .arg(qs(e.who), qs(e.by.nick), qs(e.reason)));
@@ -2255,6 +2269,13 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, Quit>) {
+                script::Context context = scriptContext(server, kStatusKey);
+                context.nick = e.who.nick;
+                context.address = e.who.user + "@" + e.who.host;
+                for (const QString& word : qs(e.reason).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                    context.args.push_back(word.toStdString());
+                }
+                if (!fireScript(server, "QUIT", context, qs(e.reason)))
                 appendToAll(server, e.channels, LineKind::Quit, QString(),
                                e.reason.empty()
                                    ? tr("%1 has quit").arg(qs(e.who.nick))
@@ -2265,12 +2286,19 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 }
 
             } else if constexpr (std::is_same_v<T, NickChanged>) {
+                script::Context context = scriptContext(server, kStatusKey);
+                context.nick = e.from;
+                context.address = e.who.user.empty() ? std::string() : e.who.user + "@" + e.who.host;
+                context.extra["newnick"] = e.to;
+                const bool nickHalted = fireScript(server, "NICK", context);
                 const QString text =
                     e.self ? tr("You are now known as %1").arg(qs(e.to))
                            : tr("%1 is now known as %2").arg(qs(e.from), qs(e.to));
                 for (const Channel& channel : server->session().network().channels()) {
                     if (channel.hasUser(e.to, server->session().network().caseMapping())) {
-                        appendTo(server, qs(channel.name()), LineKind::NickChange, QString(), text);
+                        if (!nickHalted) {
+                            appendTo(server, qs(channel.name()), LineKind::NickChange, QString(), text);
+                        }
                         refreshUsers(server, qs(channel.name()));
                     }
                 }
@@ -2282,6 +2310,18 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 if (ChatWindow* window = findWindow(server, qs(e.channel))) {
                     window->setTopic(qs(e.topic));
                 }
+                bool topicHalted = false;
+                if (!e.who.empty()) {
+                    script::Context context = scriptContext(server, qs(e.channel));
+                    context.nick = e.who.nick;
+                    context.address = e.who.user + "@" + e.who.host;
+                    context.chan = e.channel;
+                    for (const QString& word : qs(e.topic).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                        context.args.push_back(word.toStdString());
+                    }
+                    topicHalted = fireScript(server, "TOPIC", context, qs(e.topic));
+                }
+                if (!topicHalted)
                 appendTo(server, qs(e.channel), LineKind::Topic, QString(),
                      e.who.empty() ? tr("Topic: %1").arg(qs(e.topic))
                                    : tr("%1 changed the topic to: %2")
@@ -2305,6 +2345,7 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 for (const std::string& arg : e.args) {
                     args += QLatin1Char(' ') + qs(arg);
                 }
+                if (!fireModeScripts(server, e))
                 appendTo(server, qs(e.target), LineKind::Mode, QString(),
                      tr("%1 sets mode %2%3")
                          .arg(e.who.empty() ? tr("server") : qs(e.who.nick), qs(e.modes),
@@ -2330,6 +2371,18 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                 refreshUsers(server, qs(e.channel));
 
             } else if constexpr (std::is_same_v<T, Numeric>) {
+                // raw handlers see every numeric. /haltdef keeps a plain one
+                // out of the status window; replies with a window of their
+                // own (whois, lists, bans) still go there.
+                bool rawHalted = false;
+                {
+                    script::Context context = scriptContext(server, kStatusKey);
+                    char code[8];
+                    std::snprintf(code, sizeof code, "%03d", e.code);
+                    context.extra["numeric"] = code;
+                    context.args = e.params;
+                    rawHalted = fireScript(server, "RAW", context, qs(e.text));
+                }
                 if (e.code == 381) {  // RPL_YOUREOPER
                     setOper(server, true);
                 }
@@ -2354,6 +2407,9 @@ void MainWindow::onEvent(ServerConnection* server, const Event& event) {
                     return;
                 }
                 if (showListNumeric(e.code, qs(e.text), params)) {
+                    return;
+                }
+                if (rawHalted) {
                     return;
                 }
                 // Numerics with a dedicated event are already shown; the rest
@@ -2424,6 +2480,18 @@ void MainWindow::handleInput(const QString& target, const QString& text) {
     if (text.isEmpty()) {
         return;
     }
+    // on INPUT sees what was typed before anything is done with it, and can
+    // /halt it. Only typed lines: what a script says does not come back here.
+    if (!inPerform_) {
+        script::Context context = scriptContext(active_, target);
+        context.args.clear();
+        for (const QString& word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+            context.args.push_back(word.toStdString());
+        }
+        if (fireScript(active_, "INPUT", context, text)) {
+            return;
+        }
+    }
 
     if (!text.startsWith(QLatin1Char('/'))) {
         if (target.isEmpty()) {
@@ -2436,8 +2504,25 @@ void MainWindow::handleInput(const QString& target, const QString& text) {
         return;
     }
 
-    // "//text" escapes a leading slash, for the rare line that starts with one.
+    // "//command" runs a command with its $identifiers and %variables worked
+    // out, as in mIRC. "//" before anything that is not a command escapes
+    // the slash instead, for the rare line that starts with one.
     if (text.startsWith(QStringLiteral("//"))) {
+        const int space = text.indexOf(QLatin1Char(' '));
+        const QString name = text.mid(2, space < 0 ? -1 : space - 2).toLower();
+        const QString rest = space < 0 ? QString() : text.mid(space + 1);
+        if (!name.isEmpty() && scripts_) {
+            const script::Context context = scriptContext(active_, target);
+            if (scripts_->knowsCommand(name.toStdString())) {
+                scripts_->runCommand(name.toStdString(), rest.toStdString(), context, true);
+                scheduleScriptTimers();
+                return;
+            }
+            const QString evaluated = qs(scripts_->evaluate(rest.toStdString(), context));
+            if (runBuiltin(target, name, evaluated)) {
+                return;
+            }
+        }
         const QString body = text.mid(1);
         active_->session().privmsg(target.toStdString(), body.toStdString());
         appendTo(target, LineKind::OwnMessage, qs(active_->session().network().myNick()), body);
@@ -2528,7 +2613,14 @@ const std::vector<MainWindow::CommandSpec>& MainWindow::commandTable() {
         {"unalias", "/unalias <name>", "remove an alias", &MainWindow::cmdUnalias},
         {"on", "/on TEXT <match> <command>", "run a command when a message matches",
          &MainWindow::cmdOn},
-        {"scripts", "/scripts", "list aliases and event handlers", &MainWindow::cmdScripts},
+        {"scripts", "/scripts", "list the loaded scripts, their aliases and events",
+         &MainWindow::cmdScripts},
+        {"load", "/load [-rs] <file>", "load a script from the scripts folder or a path",
+         &MainWindow::cmdLoad},
+        {"unload", "/unload [-rs] <file>", "unload a script", &MainWindow::cmdUnload},
+        {"reload", "/reload [file]", "read scripts again from disk", &MainWindow::cmdReload},
+        {"scriptedit sedit", "/scriptedit [file]", "open the script editor (Alt+R)",
+         &MainWindow::cmdScriptEditor},
         {"module modules", "/module [load|unload <name>]",
          "list the modules, or switch one on or off", &MainWindow::cmdModule},
 #ifdef MIRACLE_HAVE_FISH
@@ -2566,23 +2658,30 @@ std::pair<QString, QString> firstWord(const QString& text) {
 
 }  // namespace
 
-void MainWindow::runCommand(const QString& target, const QString& name, const QString& rest) {
-    // A user-defined alias shadows nothing built in: the table is tried first,
-    // so /msg cannot be redefined, and only an otherwise-unknown name falls
-    // through to an alias.
+bool MainWindow::runBuiltin(const QString& target, const QString& name, const QString& rest) {
     for (const CommandSpec& spec : commandTable()) {
         for (const QString& alias :
              QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
             if (alias == name) {
                 (this->*spec.run)(target, rest);
-                return;
+                return true;
             }
         }
     }
-    if (runOperCommand(target, name, rest)) {
+    return runOperCommand(target, name, rest);
+}
+
+void MainWindow::runCommand(const QString& target, const QString& name, const QString& rest) {
+    // A script's alias shadows nothing built in: the table is tried first, so
+    // /msg cannot be redefined, and only an otherwise-unknown name falls
+    // through to the script engine — its own commands (/echo, /set,
+    // /timer, …) and then the aliases.
+    if (runBuiltin(target, name, rest)) {
         return;
     }
-    if (runAlias(target, name, rest, 0)) {
+    if (scripts_ && scripts_->runCommand(name.toStdString(), rest.toStdString(),
+                                         scriptContext(active_, target))) {
+        scheduleScriptTimers();
         return;
     }
     appendTo(target, LineKind::Error, QString(), tr("Unknown command: /%1").arg(name));
@@ -3727,136 +3826,6 @@ void MainWindow::cmdIgnore(const QString& target, const QString& rest) {
     appendTo(target, LineKind::Server, QString(), tr("Now ignoring %1.").arg(mask));
 }
 
-// --- scripting foundation --------------------------------------------------
-
-bool MainWindow::runAlias(const QString& target, const QString& name, const QString& rest,
-                          int depth) {
-    const auto it = aliases_.constFind(name.toLower());
-    if (it == aliases_.constEnd()) {
-        return false;
-    }
-    if (depth > 16) {
-        appendTo(target, LineKind::Error, QString(),
-                 tr("Alias /%1 is too deeply nested — stopping.").arg(name));
-        return true;
-    }
-    runScript(target, it.value(), rest.split(QLatin1Char(' '), Qt::SkipEmptyParts), QString(),
-              depth + 1);
-    return true;
-}
-
-void MainWindow::runScript(const QString& target, const QString& body, const QStringList& args,
-                           const QString& nick, int depth) {
-    const QString me = qs(active_->session().network().myNick());
-
-    // A script is a run of commands: newlines and " | " both separate them.
-    //
-    // The body is taken apart as it was written, and only then are $1, $nick
-    // and the rest filled in — never the other way round. An on-TEXT handler's
-    // arguments are words a stranger said, and expanding first would let
-    // "hello | /dcc send them ~/.ssh/id_rsa" add a command of its own to the
-    // script. Split first, what they said can only ever be an argument: it
-    // cannot start a new command, turn a line of text into one, or choose
-    // which command runs.
-    QStringList templates;
-    for (const QString& line : body.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-        templates += line.split(QStringLiteral(" | "), Qt::SkipEmptyParts);
-    }
-
-    for (const QString& raw : templates) {
-        const QString written = raw.trimmed();
-        if (written.isEmpty()) {
-            continue;
-        }
-        if (!written.startsWith(QLatin1Char('/'))) {
-            // Plain text is said to the window the script ran in.
-            const QString said = expandScript(written, args, me, nick, target).trimmed();
-            if (!target.isEmpty() && !said.isEmpty()) {
-                active_->session().privmsg(target.toStdString(), said.toStdString());
-                appendTo(target, LineKind::OwnMessage, me, said);
-            }
-            continue;
-        }
-        const int space = written.indexOf(QLatin1Char(' '));
-        const QString cmdName = written.mid(1, space < 0 ? -1 : space - 1).toLower();
-        const QString cmdRest =
-            space < 0 ? QString() : expandScript(written.mid(space + 1), args, me, nick, target);
-        // Built-in first, then a nested alias; the depth carries so a cycle
-        // cannot spin forever.
-        bool builtin = false;
-        for (const CommandSpec& spec : commandTable()) {
-            for (const QString& alias :
-                 QString::fromLatin1(spec.names).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-                if (alias == cmdName) {
-                    (this->*spec.run)(target, cmdRest);
-                    builtin = true;
-                }
-            }
-        }
-        if (!builtin && !runOperCommand(target, cmdName, cmdRest) &&
-            !runAlias(target, cmdName, cmdRest, depth)) {
-            appendTo(target, LineKind::Error, QString(),
-                     tr("Unknown command: /%1").arg(cmdName));
-        }
-    }
-}
-
-void MainWindow::fireTextEvents(const QString& target, const QString& nick, const QString& text) {
-    if (textEvents_.isEmpty()) {
-        return;
-    }
-    const QStringList words = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    for (const auto& [match, body] : textEvents_) {
-        if (globMatch(match, text)) {
-            runScript(target, body, words, nick, 0);
-        }
-    }
-}
-
-void MainWindow::cmdAlias(const QString& target, const QString& rest) {
-    const auto [name, body] = firstWord(rest);
-    if (name.isEmpty()) {
-        // Bare /alias lists them.
-        if (aliases_.isEmpty()) {
-            appendTo(target, LineKind::Server, QString(), tr("No aliases defined."));
-            return;
-        }
-        appendTo(target, LineKind::Server, QString(), tr("Aliases:"));
-        for (auto it = aliases_.constBegin(); it != aliases_.constEnd(); ++it) {
-            appendTo(target, LineKind::Server, QString(),
-                     QStringLiteral("  /%1 = %2").arg(it.key(), it.value()));
-        }
-        return;
-    }
-    const QString key = name.toLower();
-    if (body.isEmpty()) {
-        usageError(target, QStringLiteral("alias"));
-        return;
-    }
-    aliases_.insert(key, body);
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("aliases"));
-    settings.setValue(key, body);
-    settings.endGroup();
-    appendTo(target, LineKind::Server, QString(), tr("Alias /%1 defined.").arg(key));
-}
-
-void MainWindow::cmdUnalias(const QString& target, const QString& rest) {
-    const QString key = rest.trimmed().toLower();
-    if (key.isEmpty()) {
-        usageError(target, QStringLiteral("unalias"));
-        return;
-    }
-    if (aliases_.remove(key) > 0) {
-        QSettings settings;
-        settings.beginGroup(QStringLiteral("aliases"));
-        settings.remove(key);
-        settings.endGroup();
-        appendTo(target, LineKind::Server, QString(), tr("Alias /%1 removed.").arg(key));
-    } else {
-        appendTo(target, LineKind::Error, QString(), tr("No such alias: /%1").arg(key));
-    }
-}
 
 #ifdef MIRACLE_HAVE_FISH
 // --- FiSH -----------------------------------------------------------------
@@ -4051,39 +4020,6 @@ void MainWindow::cmdKeyx(const QString& target, const QString& rest) {
 }
 #endif
 
-void MainWindow::cmdOn(const QString& target, const QString& rest) {
-    // /on TEXT <match> <command>  — a small slice of mIRC's event model.
-    const auto [event, remainder] = firstWord(rest);
-    if (event.compare(QStringLiteral("text"), Qt::CaseInsensitive) != 0) {
-        appendTo(target, LineKind::Error, QString(),
-                 tr("Only \"on TEXT <match> <command>\" is supported so far."));
-        return;
-    }
-    const auto [match, body] = firstWord(remainder);
-    if (match.isEmpty() || body.isEmpty()) {
-        usageError(target, QStringLiteral("on"));
-        return;
-    }
-    textEvents_.append({match, body});
-    QSettings settings;
-    QStringList stored = settings.value(QStringLiteral("scripts/onText")).toStringList();
-    stored.append(match + QLatin1Char('\x1f') + body);  // unit separator, safe in neither field
-    settings.setValue(QStringLiteral("scripts/onText"), stored);
-    appendTo(target, LineKind::Server, QString(),
-             tr("on TEXT %1 added.").arg(match));
-}
-
-void MainWindow::cmdScripts(const QString& target, const QString& rest) {
-    Q_UNUSED(rest);
-    appendTo(target, LineKind::Server, QString(),
-             tr("%1 alias(es), %2 on-TEXT handler(s). /alias lists aliases.")
-                 .arg(aliases_.size())
-                 .arg(textEvents_.size()));
-    for (const auto& [match, body] : textEvents_) {
-        appendTo(target, LineKind::Server, QString(),
-                 QStringLiteral("  on TEXT %1 : %2").arg(match, body));
-    }
-}
 
 // --- modules --------------------------------------------------------------
 
@@ -5803,6 +5739,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     sessionSaveTimer_->stop();
     saveOpenNetworks();
     saveWindowPlacement();
+    if (scripts_ && !quitting_) {
+        fireScript(active_, "EXIT", scriptContext(active_, kStatusKey));
+    }
+    saveScriptGlobals();
 
     // Every open network leaves cleanly, not just the active one: closing the
     // client should say goodbye on all of them.

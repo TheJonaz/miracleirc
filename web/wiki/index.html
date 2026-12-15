@@ -352,7 +352,8 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/ignore [nick|mask]</td><td>Hide someone, or list who is hidden.</td></tr>
     <tr><td>/unignore &lt;nick|mask&gt;</td><td>Stop ignoring someone.</td></tr>
     <tr><td>/dcc send &lt;nick&gt; [file]</td><td>Send a file directly to someone; without a file a picker opens.</td></tr>
-    <tr><td>/alias, /unalias, /on, /scripts</td><td>See <a href="#scripting">Scripting</a>.</td></tr>
+    <tr><td>/alias, /unalias, /on, /load, /unload, /reload, /scripts, /scriptedit, /timer, /echo, /set, /var</td><td>See <a href="#scripting">Scripting</a>.</td></tr>
+    <tr><td>/module [load|unload &lt;name&gt;]</td><td>List the modules, or switch one on or off. See <a href="#fish">Encryption</a>.</td></tr>
     <tr><td>/setkey, /delkey, /showkey, /keyx</td><td>See <a href="#fish">Encryption (FiSH)</a>.</td></tr>
     <tr><td>/raw &lt;line&gt;</td><td>Send a protocol line exactly as typed. Alias <code>/quote</code>.</td></tr>
     <tr><td>/help [command]</td><td>List the commands, or explain one.</td></tr>
@@ -469,17 +470,113 @@ build/apps/miracle/miracle</code></pre>
 </article>
 
 <!-- ============================================================ -->
-<article id="scripting" data-title="Scripting: aliases & events">
-  <h2><span class="num">16</span>Scripting: aliases and events</h2>
-  <p>A first slice of mIRC-style scripting.</p>
+<article id="scripting" data-title="Scripting: aliases, events, timers">
+  <h2><span class="num">16</span>Scripting</h2>
+  <p>Miracle IRC has a scripting language in the shape of mIRC's: aliases you can type, events that run when something happens on IRC, variables, conditions, loops and timers. Scripts are plain text files, so you can write your own, share them, or install someone else's.</p>
+
+  <h3>Your first script</h3>
+  <p>Press <b>Alt+R</b> (or <b>View → Scripts…</b>, or <code>/scriptedit</code>) to open the script editor. Click <b>New…</b>, give it a name, and you get a small example to start from. Edit it and click <b>Save and load</b>.</p>
+  <pre><code>; greet.mrc
+alias hello {
+  msg $chan Hello $1!
+}
+
+on *:TEXT:!dice*:#:{
+  msg $chan $nick rolls $rand(1,6)
+}
+
+on *:JOIN:#mychannel:{
+  notice $nick Welcome to $chan $+ !
+}</code></pre>
+  <p>Now <code>/hello bob</code> says "Hello bob!" in the channel you are in. When someone writes <code>!dice</code> in a channel, the client answers. Anyone joining #mychannel gets a welcome notice.</p>
+
+  <h3>Installing and loading scripts</h3>
+  <p>Scripts live in the scripts folder, <code>~/.config/MiracleIRC/MiracleIRC/scripts/</code>. <b>Open folder</b> in the editor takes you there. To install a script, put its <code>.mrc</code> file there and load it. Loaded scripts are loaded again every time the client starts.</p>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/load &lt;file&gt;</td><td>Load a script from the scripts folder (<code>.mrc</code> may be left out) or from a full path. <code>-rs</code> is accepted, as in mIRC.</td></tr>
+    <tr><td>/unload &lt;file&gt;</td><td>Unload a script.</td></tr>
+    <tr><td>/reload [file]</td><td>Read one script, or all of them, again from disk.</td></tr>
+    <tr><td>/scripts</td><td>List the loaded scripts with their aliases and events, and show where the folder is.</td></tr>
+    <tr><td>/scriptedit [file]</td><td>Open the script editor, also with <b>Alt+R</b>. Alias <code>/sedit</code>.</td></tr>
+    <tr><td>/alias &lt;name&gt; &lt;commands&gt;</td><td>Make an alias right from the edit box, without a file. Bare <code>/alias</code> lists them; <code>/unalias &lt;name&gt;</code> removes one.</td></tr>
+    <tr><td>/on TEXT &lt;match&gt; &lt;commands&gt;</td><td>A TEXT event from the edit box. Every other event goes in a script file.</td></tr>
+  </table></div>
+  <p>A script with a mistake in it is not loaded at all, and the status window says which line is wrong and why. <code>menu</code> and <code>dialog</code> sections are skipped with a warning, so most mIRC scripts can still load the rest.</p>
+  <div class="note"><b>A script runs as you.</b> It can say anything, anywhere, in your name. Only load scripts you have read or trust, just as you would with a program.</div>
+
   <h3>Aliases</h3>
-  <pre><code>/alias hi /me waves at $1
-/alias ns /msg NickServ $1-</code></pre>
-  <p>Variables: <code>$1</code>, <code>$2</code>… for words, <code>$2-</code> for "the second word onwards", <code>$me</code> for your nick, <code>$nick</code> and <code>$chan</code>. Several commands are separated with <code> | </code> (a bar with a space on each side). Built-in commands always win, so an alias cannot redefine <code>/msg</code>. <code>/unalias &lt;name&gt;</code> removes one.</p>
+  <pre><code>alias slap me slaps $1 around a bit with a large trout
+alias op2 { mode $chan +oo $1 $2 }
+alias -l helper { return $upper($1) }</code></pre>
+  <p>An alias is a command of your own. Commands in it are separated by new lines or by <code> | </code> (a bar with a space on each side). <code>-l</code> makes it local: only its own script can use it. An alias can also be used as an identifier: <code>$helper(abc)</code> gives what it <code>return</code>s. Inside, <code>$isid</code> tells you which way it was called.</p>
+  <p>The client's own commands always win, so an alias cannot redefine <code>/msg</code>. The same goes for identifiers: an alias called <code>count</code> cannot replace <code>$count</code>.</p>
+
   <h3>Events</h3>
-  <pre><code>/on TEXT *hello* /msg $chan hello $nick!</code></pre>
-  <p><code>/on TEXT &lt;match&gt; &lt;command&gt;</code> runs a command when a message matches the wildcard pattern. <code>/scripts</code> lists all aliases and handlers.</p>
-  <div class="note"><b>Safe by design:</b> what someone says is only ever an argument. A line such as <code>hello | /quit</code> said in a channel cannot run as a command through your handler.</div>
+  <pre><code>on &lt;level&gt;:&lt;EVENT&gt;:&lt;match&gt;:&lt;where&gt;:{ commands }</code></pre>
+  <p>The level is written <code>*</code>. <b>where</b> is <code>#</code> (any channel), <code>?</code> (private), <code>*</code> (both) or a list of channels such as <code>#a,#b</code>. <b>match</b> is a wildcard (<code>*</code> any run, <code>?</code> one character). Put <code>$</code> in front of the level and the match is a regular expression instead, and <code>$regml(1)</code> gives what it captured:</p>
+  <pre><code>on $*:TEXT:/^!roll (\d+)$/i:#:{ msg $chan $nick rolls $rand(1,$regml(1)) }</code></pre>
+  <div class="tablebox"><table>
+    <tr><th>Event</th><th>Form</th><th>What you get</th></tr>
+    <tr><td>TEXT, ACTION, NOTICE</td><td>on *:TEXT:match:where:</td><td>$nick, $address, $chan, $1- the words</td></tr>
+    <tr><td>JOIN, PART</td><td>on *:JOIN:where:</td><td>$nick, $chan; PART's reason in $1-. Not for your own.</td></tr>
+    <tr><td>KICK</td><td>on *:KICK:where:</td><td>$nick kicked $knick from $chan, reason in $1-</td></tr>
+    <tr><td>TOPIC</td><td>on *:TOPIC:where:</td><td>$nick, $chan, the new topic in $1-</td></tr>
+    <tr><td>OP, DEOP, VOICE, DEVOICE</td><td>on *:OP:where:</td><td>$nick gave or took, $opnick / $vnick got or lost it</td></tr>
+    <tr><td>MODE</td><td>on *:MODE:where:</td><td>$nick, $chan, the modes in $1-</td></tr>
+    <tr><td>QUIT, NICK</td><td>on *:QUIT:</td><td>$nick and the reason; for NICK, $newnick</td></tr>
+    <tr><td>INPUT</td><td>on *:INPUT:where:</td><td>What you typed, in $1-, before it is sent</td></tr>
+    <tr><td>CONNECT, DISCONNECT</td><td>on *:CONNECT:</td><td>When a network is ready, or lost</td></tr>
+    <tr><td>START, EXIT, LOAD, UNLOAD</td><td>on *:START:</td><td>The client starting or closing; this script being loaded or unloaded</td></tr>
+    <tr><td>raw</td><td>raw 433:*:</td><td>Any numeric reply; <code>*</code> for all. $numeric, $1- the parameters</td></tr>
+  </table></div>
+  <p>In each script, only the first event that matches runs, as in mIRC. Events in different scripts all run. <code>/halt</code> stops the script and hides what the event would normally show: the line is not printed, and for INPUT, what you typed is not sent. <code>/haltdef</code> hides it but lets the script go on.</p>
+
+  <h3>Variables</h3>
+  <pre><code>var %name = $nick, %n = 1   ; local: gone when the alias or event ends
+set %greeting Hello          ; global: kept, also across restarts
+inc %count | dec %count 2
+unset %greeting %temp*</code></pre>
+  <p>Global variables are saved to <code>variables.ini</code> in the scripts folder, which only you can read. <code>/unsetall</code> clears them all.</p>
+
+  <h3>Conditions and loops</h3>
+  <pre><code>if ($nick isop $chan) { msg $chan Yes, boss }
+elseif ($1 isnum 1-10) { msg $chan A small number }
+else { msg $chan Hm }
+
+var %i = 1
+while (%i &lt;= 3) {
+  msg $chan %i
+  inc %i
+}</code></pre>
+  <p>Compare with <code>==</code> <code>!=</code> (case ignored), <code>===</code> (case counts), <code>&lt; &gt; &lt;= &gt;=</code> (numbers), <code>isin</code>, <code>iswm</code> (wildcard), <code>isnum</code>, <code>isletter</code>, <code>isalpha</code>, <code>isalnum</code>, <code>islower</code>, <code>isupper</code>, <code>//</code> (is a multiple of), and the channel tests <code>ison</code>, <code>isop</code>, <code>ishop</code>, <code>isvoice</code>, <code>isreg</code>, <code>ischan</code>. A <code>!</code> in front negates: <code>!isin</code>, <code>!$1</code>. Combine with <code>&amp;&amp;</code>, <code>||</code> and parentheses. <code>break</code> and <code>continue</code> work in loops.</p>
+  <p>A loop that never ends is stopped after a million steps, with a message, so it cannot freeze the client.</p>
+
+  <h3>Timers</h3>
+  <pre><code>timer 1 30 msg $chan Thirty seconds have passed
+timerreminder 0 600 notice $me Stretch your legs!
+timerreminder off
+timers off</code></pre>
+  <p><code>/timer[name] &lt;times&gt; &lt;seconds&gt; &lt;command&gt;</code>. 0 times means forever, <code>-m</code> counts in milliseconds. The command runs later with the variables and <code>$1-</code> it had when the timer was set. <code>/timers</code> lists them.</p>
+
+  <h3>Identifiers</h3>
+  <p>An identifier starts with <code>$</code> and gives a value. <code>$+</code> joins what is on each side of it: <code>$nick $+ :</code> gives <code>bob:</code>.</p>
+  <div class="tablebox"><table>
+    <tr><th>Kind</th><th>Identifiers</th></tr>
+    <tr><td>Who and where</td><td>$nick $address $fulladdress $chan $target $me $network $server $port $active $status $version $1 $2- $0</td></tr>
+    <tr><td>Event</td><td>$knick $newnick $opnick $vnick $numeric</td></tr>
+    <tr><td>Channels</td><td>$chan(N) $nick(#chan,N) $topic(#chan); N=0 gives how many</td></tr>
+    <tr><td>Text</td><td>$len $upper $lower $left $right $mid $pos $count $replace $remove $str $strip $chr $asc $+()</td></tr>
+    <tr><td>Tokens</td><td>$gettok $numtok $addtok $deltok $findtok $istok $instok $puttok $remtok $matchtok $sorttok</td></tr>
+    <tr><td>Numbers</td><td>$calc $int $round $abs $floor $ceil $rand</td></tr>
+    <tr><td>Time</td><td>$time $date $ctime $asctime $duration $ticks</td></tr>
+    <tr><td>Other</td><td>$iif(cond,a,b) $regex $regml $var $isid $null $true $false $cr $lf $crlf $scriptdir</td></tr>
+  </table></div>
+
+  <h3>Typing commands</h3>
+  <p>A command typed with one slash is taken as it is: <code>/echo -a $me</code> shows "$me". With two slashes the identifiers are worked out first: <code>//echo -a $me</code> shows your nick. <code>/echo [-a|-s] [#window] text</code> shows a line locally without sending it.</p>
+
+  <div class="note"><b>Safe by design:</b> a script is read once, when it is loaded, and what it does is fixed then. What someone says is only ever text: it can be an argument to a command, but it can never become a command. A line such as <code>hello | /quit</code> or <code>$me</code> said in a channel is passed along exactly as written. That is why there is no <code>$eval</code>, and why <code>/timer</code> takes code rather than a string to run.</div>
 </article>
 
 <!-- ============================================================ -->
@@ -555,7 +652,8 @@ build/apps/miracle/miracle</code></pre>
   <h2><span class="num">22</span>Files and security</h2>
   <div class="tablebox"><table>
     <tr><th>Path</th><th>What is in it</th></tr>
-    <tr><td>~/.config/MiracleIRC/MiracleIRC.conf</td><td>All settings: networks, theme, favourites, highlights, ignore, auto-op, aliases.</td></tr>
+    <tr><td>~/.config/MiracleIRC/MiracleIRC.conf</td><td>All settings: networks, theme, favourites, highlights, ignore, auto-op, typed aliases, loaded scripts.</td></tr>
+    <tr><td>~/.config/MiracleIRC/MiracleIRC/scripts/</td><td>Your scripts, and <code>variables.ini</code> with their saved variables.</td></tr>
     <tr><td>~/.config/MiracleIRC/notes.txt</td><td>The notepad.</td></tr>
     <tr><td>~/.config/MiracleIRC/logs/</td><td>Logs, one folder per network.</td></tr>
     <tr><td>~/.config/autostart/</td><td>The autostart entry, when enabled.</td></tr>

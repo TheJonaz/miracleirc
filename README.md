@@ -21,7 +21,7 @@ formatting shortcuts.
 | **F2** | Text widget and window frame | **current** |
 | F3 | Daily driver | |
 | F4 | DCC and CTCP → v0.1 | |
-| F5 | The mSL scripting engine | |
+| F5 | The mSL scripting engine | started: aliases, events, variables, timers |
 | F6 | Theme, icons, packaging | |
 
 ## Building

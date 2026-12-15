@@ -58,6 +58,25 @@ client assumes and how to report a problem.
 
 ### Added
 
+- **Scripting.** A language in the shape of mIRC's, in script files:
+  aliases (`alias -l` for local ones, usable as `$identifiers` with
+  `/return`), events (TEXT, ACTION, NOTICE, JOIN, PART, KICK, QUIT, NICK,
+  TOPIC, OP, DEOP, VOICE, DEVOICE, MODE, INPUT, CONNECT, DISCONNECT, START,
+  EXIT, LOAD, UNLOAD and `raw`, with wildcard or `$` regular-expression
+  matches), local and global variables, `if`/`elseif`/`else`, `while` with
+  `break` and `continue`, `/timer`, `/halt` and `/haltdef`, and some seventy
+  identifiers — `$calc`, `$gettok` and the token family, `$iif`, `$regex`,
+  `$nick(#,N)` and more. A script editor opens with Alt+R; `/load`,
+  `/unload`, `/reload` and `/scripts` manage the scripts folder, and loaded
+  scripts come back at the next start. Global variables are saved to an
+  owner-only file. `//command` works out identifiers before running it, as
+  in mIRC; `//` before anything that is not a command still escapes the
+  slash. The engine lives in libmiracle with no Qt, parses a script once
+  when it is loaded, and never turns evaluated text into code: what someone
+  says can be an argument and nothing else. A runaway loop is stopped after
+  a million steps instead of freezing the client. Aliases and handlers typed
+  with `/alias` and `/on TEXT` now run on the same engine, and work as
+  before.
 - **FiSH encryption**, compatible with FiSH-irssi, mIRC's fish10, HexChat and
   WeeChat's fish.py. `/setkey [#channel|nick] <key>` encrypts what you say
   there, and lines that arrive in FiSH form are decrypted before anything

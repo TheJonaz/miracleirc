@@ -9,6 +9,7 @@ add_executable(miracle_tests
     test_malformed.cpp
     test_parser.cpp
     test_serialize.cpp
+    test_script.cpp
     test_session.cpp
     test_tags.cpp)
 

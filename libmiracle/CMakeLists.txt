@@ -17,6 +17,7 @@ add_library(miracle
     src/network.cpp
     src/palette.cpp
     src/parser.cpp
+    src/script.cpp
     src/session.cpp
     src/tags.cpp)
 

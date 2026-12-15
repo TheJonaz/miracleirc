@@ -24,6 +24,8 @@ qt_add_library(miracle-gui STATIC
     src/noteswindow.cpp
     src/panelopacity.cpp
     src/screenshot.cpp
+    src/scripteditor.cpp
+    src/scripting.cpp
     src/serverlistdialog.cpp
     src/settingsdialog.cpp
     src/theme.cpp
@@ -43,6 +45,7 @@ qt_add_library(miracle-gui STATIC
     include/miracle/gui/nicklistview.h
     include/miracle/gui/noteswindow.h
     include/miracle/gui/screenshot.h
+    include/miracle/gui/scripteditor.h
     include/miracle/gui/serverlistdialog.h
     include/miracle/gui/settingsdialog.h
     include/miracle/gui/updatechecker.h)

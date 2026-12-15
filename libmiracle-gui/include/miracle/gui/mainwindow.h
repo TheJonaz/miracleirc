@@ -22,6 +22,7 @@
 #include "miracle/gui/chatwindow.h"
 #include "miracle/gui/serverconnection.h"
 #include "miracle/gui/theme.h"
+#include "miracle/script.h"
 #include "miracle/session.h"
 
 class QMdiArea;
@@ -34,6 +35,7 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class QSslError;
 class QAction;
+class QTimer;
 class QToolButton;
 class QIcon;
 class QSystemTrayIcon;
@@ -57,7 +59,7 @@ class DccManager;
 /// It subscribes to the event bus like anything else — it holds no privileged
 /// path to the session, and every line it displays arrived as an event that a
 /// script will be able to intercept first.
-class MainWindow : public QMainWindow {
+class MainWindow : public QMainWindow, private script::Host {
     Q_OBJECT
 
 public:
@@ -350,19 +352,56 @@ private:
     void storeFishKey(ServerConnection* server, const QString& target, const fish::Key* key);
     void cmdOn(const QString& target, const QString& rest);
     void cmdScripts(const QString& target, const QString& rest);
+    void cmdLoad(const QString& target, const QString& rest);
+    void cmdUnload(const QString& target, const QString& rest);
+    void cmdReload(const QString& target, const QString& rest);
+    void cmdScriptEditor(const QString& target, const QString& rest);
 
-    /// Runs a script body against `target`: substitutes identifiers ($me,
-    /// $nick, $chan, $1, $2-, ...) from `args`/`nick`, then runs each
-    /// "|"-separated command. `depth` guards against an alias calling itself.
-    void runScript(const QString& target, const QString& body, const QStringList& args,
-                   const QString& nick, int depth = 0);
+    // --- scripting (scripting.cpp) -----------------------------------------
 
-    /// If `name` names an alias, expands and runs it and returns true.
-    [[nodiscard]] bool runAlias(const QString& target, const QString& name, const QString& rest,
-                                int depth);
+    /// Runs one of the client's own commands, or of the server operator's;
+    /// false if `name` is neither.
+    bool runBuiltin(const QString& target, const QString& name, const QString& rest);
 
-    /// Fires any matching `on TEXT` handler for a message.
-    void fireTextEvents(const QString& target, const QString& nick, const QString& text);
+    /// Starts the engine: the typed aliases and handlers, the saved
+    /// variables, every script that was loaded last time, then on START.
+    void initScripting();
+    /// The folder scripts live in, created if need be.
+    [[nodiscard]] static QString scriptsDir();
+    /// A script's file from what was typed: a name in the scripts folder,
+    /// with or without .mrc, or a path.
+    [[nodiscard]] static QString scriptPath(const QString& typed);
+    /// Reads and loads a script file, reporting to `target`. True on success.
+    bool loadScriptFile(const QString& path, const QString& target, bool announce);
+    /// The /alias and /on definitions, as the script named "typed".
+    script::Engine::LoadResult loadTypedScript();
+    void rememberLoadedScripts();
+
+    /// What a script run on `server` from `window` starts with.
+    [[nodiscard]] script::Context scriptContext(ServerConnection* server,
+                                                const QString& window) const;
+    /// Fires a script event; true if a handler halted it.
+    bool fireScript(ServerConnection* server, const char* event, script::Context context,
+                    const QString& text = QString());
+    /// Fires OP/DEOP/VOICE/DEVOICE and MODE for a channel mode change.
+    bool fireModeScripts(ServerConnection* server, const ev::ModesChanged& change);
+    /// Arms the timer that runs the next due /timer, if there is one.
+    void scheduleScriptTimers();
+    void saveScriptGlobals();
+    [[nodiscard]] ServerConnection* serverFor(const script::Context& context) const;
+
+    // script::Host
+    bool command(std::string_view name, std::string_view args,
+                 const script::Context& context) override;
+    void echo(std::string_view window, std::string_view text,
+              const script::Context& context) override;
+    std::optional<std::string> identifier(std::string_view name,
+                                          const std::vector<std::string>& args,
+                                          const script::Context& context) override;
+    std::optional<bool> condition(std::string_view op, std::string_view left,
+                                  std::string_view right, const script::Context& context) override;
+    void error(std::string_view text, const script::Context& context) override;
+    void globalsChanged() override;
 
     /// True when a message from `from` should be suppressed, i.e. its
     /// nick!user@host matches a mask on the ignore list.
@@ -661,11 +700,16 @@ private:
     bool highlightOwnNick_ = true;
     QStringList highlightWords_;
 
-    /// The scripting foundation: user-defined aliases (name → body) and simple
-    /// "on TEXT" handlers (match → body). Bodies are run through runScript,
-    /// which substitutes identifiers. Persisted in QSettings.
-    QHash<QString, QString> aliases_;
-    QList<QPair<QString, QString>> textEvents_;  ///< (wildcard match, body).
+    /// The scripting engine, and what drives it: the timer that runs
+    /// /timer commands when they are due, and the one that saves the
+    /// variables a moment after they change rather than on every /inc.
+    std::unique_ptr<script::Engine> scripts_;
+    /// Set while a network's perform lines run: those are not typed, and on
+    /// INPUT is for what is.
+    bool inPerform_ = false;
+    QTimer* scriptTimer_ = nullptr;
+    QTimer* globalsSaveTimer_ = nullptr;
+    QPointer<QWidget> scriptEditor_;
 };
 
 }  // namespace miracle::gui

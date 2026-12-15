@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Miracle IRC Wiki — every feature, explained</title>
+<meta name="description" content="The Miracle IRC wiki: installing, connecting, bouncers, every command, channel operator tools, themes, sharing, scripting, logging, updates and the phone app.">
+<link rel="canonical" href="https://miracle.thern.io/wiki/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%2317213b'/%3E%3Cg stroke='%23eef2fb' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M14 8 L12 24'/%3E%3Cpath d='M21 8 L19 24'/%3E%3Cpath d='M8 13 L24 13'/%3E%3Cpath d='M7 19 L23 19'/%3E%3C/g%3E%3Cpath d='M25 4 c.6 3.4 1.4 4.2 4.8 4.8 c-3.4.6-4.2 1.4-4.8 4.8 c-.6-3.4-1.4-4.2-4.8-4.8 c3.4-.6 4.2-1.4 4.8-4.8z' fill='%23ef9a15'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0e1220; --bg-2:#141a2c; --bg-3:#1a2136; --ink:#eef2fb; --slate:#97a3c0; --line:#232c45;
+    --spark:#ef9a15;
+    --sans:'Space Grotesk',system-ui,sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,'Cascadia Code',Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:84px}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    font-size:16.5px;line-height:1.65;-webkit-font-smoothing:antialiased}
+  .wrap{width:min(1240px,94vw);margin-inline:auto}
+  a{color:inherit;text-underline-offset:2px}
+  h1,h2,h3{line-height:1.12;letter-spacing:-.02em;font-weight:700;margin:0}
+  code,kbd,.mono{font-family:var(--mono);font-size:.88em}
+  code{background:var(--bg-3);border:1px solid var(--line);border-radius:5px;padding:1px 5px;white-space:nowrap}
+  kbd{background:var(--bg-3);border:1px solid #3a4565;border-bottom-width:2px;border-radius:5px;padding:0 6px}
+  pre{background:var(--bg-2);border:1px solid var(--line);border-radius:10px;padding:13px 16px;
+    overflow-x:auto;font-family:var(--mono);font-size:14px;line-height:1.6;margin:14px 0}
+  pre code{background:none;border:0;padding:0;white-space:pre}
+
+  header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);
+    backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .bar{display:flex;align-items:center;gap:20px;height:66px}
+  .brand{display:flex;align-items:center;gap:11px;text-decoration:none;font-weight:700;font-size:19px}
+  .brand svg{width:30px;height:30px;display:block}
+  .brand .irc{color:var(--slate);font-weight:500}
+  .brand .tag{font-family:var(--mono);font-size:12px;color:var(--spark);border:1px solid var(--spark);
+    border-radius:99px;padding:1px 9px;font-weight:500}
+  nav.top{margin-left:auto;display:flex;gap:24px;align-items:center;font-size:15px;font-weight:500}
+  nav.top a{color:var(--slate);text-decoration:none}
+  nav.top a:hover{color:var(--ink)}
+
+  .layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:48px;padding:40px 0 80px}
+  aside{position:sticky;top:90px;align-self:start;max-height:calc(100vh - 110px);overflow-y:auto;padding-right:6px}
+  .search{width:100%;background:var(--bg-2);border:1px solid var(--line);border-radius:9px;color:var(--ink);
+    font:inherit;font-size:15px;padding:9px 12px;margin-bottom:18px}
+  .search:focus{outline:none;border-color:var(--spark)}
+  aside ol{list-style:none;margin:0;padding:0;font-size:14.5px}
+  aside li a{display:block;padding:5px 10px;border-radius:7px;color:var(--slate);text-decoration:none;
+    border-left:2px solid transparent}
+  aside li a:hover{color:var(--ink);background:var(--bg-2)}
+  aside li a.on{color:var(--ink);border-left-color:var(--spark);background:var(--bg-2)}
+  aside .n{font-family:var(--mono);font-size:12px;color:#5d6987;margin-right:8px}
+
+  main h1{font-size:clamp(34px,4.4vw,50px)}
+  .kick{font-family:var(--mono);font-size:14px;color:var(--spark);font-weight:500;margin:0 0 14px}
+  .lede{color:var(--slate);font-size:18.5px;max-width:62ch;margin:16px 0 0}
+  article{border-top:1px solid var(--line);padding:42px 0 8px;margin-top:42px}
+  article h2{font-size:clamp(26px,3vw,34px);margin-bottom:6px}
+  article h2 .num{font-family:var(--mono);font-size:15px;color:var(--spark);font-weight:500;display:block;margin-bottom:8px;letter-spacing:0}
+  article h3{font-size:19px;margin:30px 0 4px}
+  article p,article li{color:#cfd6e8;max-width:74ch}
+  article ul{padding-left:20px}
+  article li{margin:5px 0}
+  article b{color:var(--ink)}
+  .path{font-family:var(--mono);font-size:.86em;color:var(--spark)}
+  .note{border-left:3px solid var(--spark);background:var(--bg-2);border-radius:0 9px 9px 0;
+    padding:11px 16px;margin:18px 0;color:#cfd6e8;max-width:74ch}
+  .note b{color:var(--ink)}
+
+  table{border-collapse:collapse;width:100%;margin:14px 0;font-size:14.5px}
+  th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-weight:600;color:var(--slate);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+  td:first-child{font-family:var(--mono);font-size:13.5px;color:var(--ink);white-space:nowrap}
+  td{color:#cfd6e8}
+  .tablebox{overflow-x:auto}
+  .swatches{display:flex;gap:14px;flex-wrap:wrap;margin:14px 0}
+  .sw{display:flex;align-items:center;gap:9px;font-size:14.5px;color:#cfd6e8}
+  .sw i{width:14px;height:14px;border-radius:4px;display:block}
+
+  .hidden{display:none!important}
+  .empty{color:var(--slate);margin-top:40px}
+
+  footer{border-top:1px solid var(--line);padding:36px 0 50px;color:var(--slate);font-size:14.5px}
+  footer a{color:var(--slate)}
+  footer a:hover{color:var(--ink)}
+
+  @media(max-width:900px){
+    .layout{grid-template-columns:1fr;gap:20px}
+    aside{position:static;max-height:none}
+    aside ol{display:flex;flex-wrap:wrap;gap:4px}
+    aside li a{border-left:0;padding:4px 10px;background:var(--bg-2)}
+    aside .n{display:none}
+    nav.top a.hide-s{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="7" fill="#17213b"/><g stroke="#eef2fb" stroke-width="3" stroke-linecap="round"><path d="M14 8 L12 24"/><path d="M21 8 L19 24"/><path d="M8 13 L24 13"/><path d="M7 19 L23 19"/></g><path d="M25 4 c.6 3.4 1.4 4.2 4.8 4.8 c-3.4.6-4.2 1.4-4.8 4.8 c-.6-3.4-1.4-4.2-4.8-4.8 c3.4-.6 4.2-1.4 4.8-4.8z" fill="#ef9a15"/></svg>
+      <span>Miracle <span class="irc">IRC</span></span>
+      <span class="tag">wiki</span>
+    </a>
+    <nav class="top">
+      <a href="/" class="hide-s">Home</a>
+      <a href="/#install" class="hide-s">Install</a>
+      <a href="https://github.com/TheJonaz/miracleirc">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap layout">
+  <aside>
+    <input class="search" id="q" type="search" placeholder="Search the wiki…" aria-label="Search the wiki">
+    <ol id="toc"></ol>
+  </aside>
+
+  <main>
+    <p class="kick">// documentation for 0.10</p>
+    <h1>Everything Miracle IRC does.</h1>
+    <p class="lede">One page per idea, all on one page: how to install and connect, what every window and menu is for, every command, and where the client keeps your things. Type in the search box to narrow it down.</p>
+
+<!-- ============================================================ -->
+<article id="install" data-title="Installing">
+  <h2><span class="num">01</span>Installing</h2>
+  <p>Miracle IRC is a native Linux client built on Qt&nbsp;6. There is a package for Debian-family systems, one for Fedora, a source installer for FreeBSD, and an app for Android.</p>
+
+  <h3>Debian, Ubuntu, Mint</h3>
+  <p>Add the signed apt repository once and the client updates with the rest of the system. The commands are on the <a href="https://cdn.thern.io/app/miracleirc">download page</a>; after that it is:</p>
+  <pre><code>sudo apt update &amp;&amp; sudo apt install miracleirc</code></pre>
+  <p>The package recommends <code>oidentd</code> (see <a href="#ident">Ident</a>) but does not require it.</p>
+
+  <h3>Fedora (KDE and GNOME)</h3>
+  <p>Built on Fedora&nbsp;45. Install the RPM straight from the CDN; dnf pulls in Qt&nbsp;6 by itself:</p>
+  <pre><code>sudo dnf install https://cdn.thern.io/rpm/stable/miracleirc-0.10.0~dev20261213194107-1.x86_64.rpm</code></pre>
+  <p>The newest file is always listed in <a href="https://cdn.thern.io/rpm/stable/">cdn.thern.io/rpm/stable</a>.</p>
+
+  <h3>FreeBSD</h3>
+  <p>FreeBSD builds the same release from source. One line fetches the installer, which installs <code>qt6-base</code>, <code>cmake-core</code>, <code>ninja</code> and <code>pkgconf</code>, checks the tarball's SHA-256, builds and installs to <span class="path">/usr/local</span>:</p>
+  <pre><code>fetch -o - https://cdn.thern.io/files/freebsd/install-miracleirc.sh | sh</code></pre>
+  <p>Run it again to update; <code>sh install-miracleirc.sh --uninstall</code> removes what it installed.</p>
+
+  <h3>From source</h3>
+  <pre><code>cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+build/apps/miracle/miracle</code></pre>
+  <p>You need CMake, a C++20 compiler and Qt&nbsp;6 (Core, Gui, Widgets, Network).</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="connect" data-title="Connecting">
+  <h2><span class="num">02</span>Connecting</h2>
+  <p>The lightning bolt on the toolbar opens the <b>Connect</b> dialog, laid out like mIRC's: nickname, an alternative nick, real name and the ident address, over a server field.</p>
+  <ul>
+    <li><b>The server field</b> takes <code>host</code>, <code>host:6667</code>, or <code>host:+6697</code>, where <code>+</code> means TLS. A host pasted with a <code>:port</code> is split into the port box for you.</li>
+    <li><b>Port and SSL/TLS</b> have their own controls too. Ticking TLS swaps the port between 6697 and 6667.</li>
+    <li><b>The Network row</b> at the top picks a saved network and fills in every field, login and password included. <b>Save</b> keeps what the fields hold under a name, so two bouncer users, or one user's two networks, are two entries rather than fields to retype.</li>
+    <li>The last servers fill the drop-down, and the last one is remembered. Once connected the bolt becomes a stopped bolt that disconnects.</li>
+  </ul>
+
+  <h3>From the command line</h3>
+  <pre><code>miracle irc.libera.chat -n yournick -c '#somechannel'</code></pre>
+  <div class="tablebox"><table>
+    <tr><th>Option</th><th>What it does</th></tr>
+    <tr><td>-p, --port &lt;n&gt;</td><td>Port to dial. Default 6697.</td></tr>
+    <tr><td>-n, --nick &lt;nick&gt;</td><td>Nickname.</td></tr>
+    <tr><td>-c, --channel &lt;#chan&gt;</td><td>Channel to join once connected.</td></tr>
+    <tr><td>--plain</td><td>Connect without TLS.</td></tr>
+    <tr><td>--insecure</td><td>Accept the server's certificate without asking.</td></tr>
+    <tr><td>--light, --mirc, --northern, --transparent</td><td>Start in that theme, and remember it.</td></tr>
+  </table></div>
+
+  <h3>From inside the client</h3>
+  <p><code>/server host[:port]</code> connects this window's network somewhere else; <code>/server -m host</code> opens a new network beside the ones you have. <code>-plain</code> drops TLS and <code>-insecure</code> trusts the certificate unasked.</p>
+
+  <h3>Certificates</h3>
+  <p>A server certificate that does not validate becomes a question, not a silent failure: <b>Trust</b> or <b>Don't trust</b>, with the subject, issuer, validity dates and SHA-256 fingerprint on screen. A trusted certificate is remembered for the rest of the session, keyed by host <i>and</i> fingerprint.</p>
+
+  <h3>When the network goes away</h3>
+  <ul>
+    <li>A connect attempt gives up after <b>20 seconds</b>, TLS handshake included, so a dead address reports itself instead of hanging.</li>
+    <li>When the line goes quiet for 60 seconds the client sends a PING. With no answer within 30 seconds it drops the connection, <b>reconnects</b>, and rejoins the channels that were open.</li>
+    <li>The channels you are in are saved every time you join, part or are kicked, so even after a crash the next start brings back the right list.</li>
+  </ul>
+
+  <h3>IRCv3</h3>
+  <p>Registration opens with <code>CAP LS 302</code>. The client asks for <code>multi-prefix</code>, <code>userhost-in-names</code> and <code>cap-notify</code> when offered, and handles SASL. A server that does not speak CAP is unaffected.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="networks" data-title="Networks & bouncers">
+  <h2><span class="num">03</span>Networks and bouncers</h2>
+  <p>Every saved network lives in the <b>server list</b>, the same list the Connect dialog's Network row picks from. Each entry has:</p>
+  <ul>
+    <li>Host, port, TLS, nickname and identity.</li>
+    <li>A login and password, and <b>Authenticate with SASL</b>.</li>
+    <li><b>Auto-join</b>: channels to join on connect.</li>
+    <li><b>Perform</b>: commands to run on connect, one per line, such as <code>/msg NickServ identify …</code> or <code>/mode $me +x</code>.</li>
+  </ul>
+  <p>Several networks can be open at once, each with its own status window, channels and queries in the server list.</p>
+
+  <h3>ZNC and other bouncers</h3>
+  <p>A bouncer picks the network from the login it is given, so the client saves the identity each network was dialled with alongside its credentials, and the name the network called itself. If a reconnect lands on a different network than the one a channel list was saved for, it rejoins nothing and tells you which field to set, rather than joining one network's channels on another.</p>
+  <p>Leaving a channel closes its window straight away and forgets the channel, even when the bouncer never confirms the part.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="window" data-title="The main window">
+  <h2><span class="num">04</span>The main window</h2>
+  <p>An mIRC-shaped layout: the server list on the left, channel and query windows in the middle (maximised, tiled or cascaded from the Window menu), and each channel's member list on its right. The window you are in has a thin frame in the theme's selection colour, which helps most when several are tiled. The main window comes back where you left it, on the same screen, with the toolbar where you put it.</p>
+
+  <h3>The toolbar</h3>
+  <ul>
+    <li><b>Connect / Disconnect</b>: the lightning bolt.</li>
+    <li><b>Options</b>: the Settings dialog.</li>
+    <li><b>Channel list</b>: opens the <a href="#channels">channel-list window</a> and runs a <code>/list</code>.</li>
+    <li><b>Favourites</b>: a drop-down of saved channels, joined on click. Add the current channel or remove any.</li>
+    <li><b>Share</b>: screenshots and files, see <a href="#sharing">Sharing</a>.</li>
+    <li><b>Notepad</b>: see <a href="#notepad">Notepad</a>.</li>
+  </ul>
+
+  <h3>The server list</h3>
+  <p>Networks with their channels and queries beneath. Activity marks a window you are not looking at:</p>
+  <div class="swatches">
+    <span class="sw"><i style="background:#e5534b"></i>someone spoke</span>
+    <span class="sw"><i style="background:#4a8fe7"></i>only events (joins, parts, modes)</span>
+    <span class="sw"><i style="background:#ef9a15"></i>your nick or a highlight word was said</span>
+  </div>
+  <p>The mark only ever rises, so a mention followed by a join still reads as a mention. It clears when you look at the window. The three colours can be changed under <span class="path">Settings → Display → Colours</span>. A query with lines waiting shows the count: <code>bob (3)</code>.</p>
+  <p>Right-click for <b>Leave</b> on a channel, <b>Close</b> on a query, and <b>Disconnect and close</b> on a network. Each network also has a close mark that says goodbye, drops the connection and takes its windows with it.</p>
+
+  <h3>The topic bar</h3>
+  <p>Shows the channel topic as plain text. The <b>cog</b> opens the topic editor already holding the current topic, colour codes and all, so a small correction is a small edit. The close mark on the bar leaves the channel.</p>
+
+  <h3>The member list</h3>
+  <p>Sorted by rank and coloured by it: members in the window's text colour, <b>voice</b> blue, <b>op and halfop</b> green, <b>owner and admin</b> purple. People who join take their place in the order at once, as does a nick change. Right-click or double-click a nick for its menu.</p>
+
+  <h3>The nick menu</h3>
+  <p>The same menu on the member list and on any nick in the scrollback: query, whois, op/deop, voice/devoice, CTCP (version, ping, time), kick, ban, kick-and-ban, ignore, and <b>Op/Voice → auto-op / auto-voice</b> on their host. When the server has told the client you are an IRC operator, an <b>Oper</b> section adds Kill, K-line and G-line, which put the command in the edit box for you to add a reason and duration.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="scrollback" data-title="Reading the scrollback">
+  <h2><span class="num">05</span>Reading the scrollback</h2>
+  <p>The chat view is written for chat rather than borrowed from a text editor, so a busy channel costs almost nothing to show. It renders mIRC's full palette: the 16 classic colours and the extended 99, bold, italic, underline, reverse and reset.</p>
+  <ul>
+    <li><b>Nicks are handles.</b> The <code>&lt;nick&gt;</code> at the start of a line, and any nick named inside a line, opens that person's menu on a left or right click.</li>
+    <li><b>Links and channels are clickable.</b> A channel name needs a letter or digit, so <code>#####</code> in ASCII art is not taken for one, while <code>#c++</code> and <code>#1</code> still are. Lines the client builds from server replies, like a whois, are not hunted for links.</li>
+    <li><b>Highlights</b> stand out on a band of the mention colour with a bar down the left edge.</li>
+    <li><b>Joins show user@host</b>: <code>fred (fred@example.net) has joined #chan</code>. Switch it off under <span class="path">Settings → General</span>. Your own join reads <i>Joined #channel at &lt;time&gt;</i>.</li>
+    <li><b>Whois replies</b> come back in the window you asked from, formatted, with a little air before and after. The idle time is included, because the client asks the user's own server.</li>
+    <li><b>Binary lines</b> like <code>01101000 01101001</code> are followed by what they say in grey: <code>(hi)</code>. Turn it off under <span class="path">Settings → IRC → Messages</span>.</li>
+    <li>Scrollback keeps 5000 lines per window. <code>/clear</code> empties it.</li>
+  </ul>
+
+  <h3>Where messages go</h3>
+  <ul>
+    <li><b>A new private message</b> opens behind the window you are in, so you are not interrupted mid-sentence. The server list shows how many lines are waiting. <span class="path">Settings → IRC → Messages</span> brings back the old jump-to-front behaviour.</li>
+    <li><b>CTCP requests and private notices</b> land in the window in front, where you will see them. From another network they are tagged with its name, e.g. <code>[IRCnet]</code>. Server notices stay in the status window. Both can be switched off.</li>
+  </ul>
+</article>
+
+<!-- ============================================================ -->
+<article id="typing" data-title="Typing & shortcuts">
+  <h2><span class="num">06</span>Typing and shortcuts</h2>
+  <p>The edit box keeps the focus. Switching windows, or clicking in the scrollback without selecting anything, puts the caret back where you type.</p>
+  <div class="tablebox"><table>
+    <tr><th>Key</th><th>What it does</th></tr>
+    <tr><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td><td>Complete a nick. Typing <code>Jo</code> and pressing Tab cycles Jonaz, Jonathan, Joakim.</td></tr>
+    <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Step through what you have typed before.</td></tr>
+    <tr><td><kbd>Ctrl+B</kbd></td><td>Bold.</td></tr>
+    <tr><td><kbd>Ctrl+K</kbd></td><td>Colour. Follow it with a number, e.g. <code>4</code> for red, or <code>4,1</code> for red on black.</td></tr>
+    <tr><td><kbd>Ctrl+U</kbd></td><td>Underline.</td></tr>
+    <tr><td><kbd>Ctrl+I</kbd></td><td>Italic.</td></tr>
+    <tr><td><kbd>Ctrl+R</kbd></td><td>Reverse.</td></tr>
+    <tr><td><kbd>Ctrl+O</kbd></td><td>Reset all formatting.</td></tr>
+    <tr><td><kbd>Ctrl+V</kbd></td><td>Paste. A picture on the clipboard is uploaded and its link pasted, see <a href="#sharing">Sharing</a>.</td></tr>
+    <tr><td><kbd>Ctrl+Tab</kbd></td><td>Next window.</td></tr>
+    <tr><td><kbd>Ctrl+Q</kbd></td><td>Quit.</td></tr>
+  </table></div>
+  <p>A line starting with <code>/</code> is a command. To send a line that really starts with a slash, start it with two: <code>//etc/hosts is the file</code>.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="commands" data-title="Commands">
+  <h2><span class="num">07</span>Commands</h2>
+  <p>The client's commands live in one table that both the dispatcher and <code>/help</code> read, so the list below is the same one you get with <code>/help</code> or <span class="path">Help → Commands</span>. <code>/help &lt;command&gt;</code> explains one. Where a command takes an optional <code>[#channel]</code>, it defaults to the window you are in.</p>
+
+  <h3>Joining and talking</h3>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/join &lt;#channel&gt; [key]</td><td>Join a channel. Alias <code>/j</code>.</td></tr>
+    <tr><td>/part [#channel] [reason]</td><td>Leave a channel. Alias <code>/leave</code>.</td></tr>
+    <tr><td>/partall [reason]</td><td>Leave every channel.</td></tr>
+    <tr><td>/hop [#channel] [reason]</td><td>Part a channel and join it again. Alias <code>/cycle</code>.</td></tr>
+    <tr><td>/msg &lt;target&gt; &lt;text&gt;</td><td>Send without opening a window. Alias <code>/m</code>.</td></tr>
+    <tr><td>/notice &lt;target&gt; &lt;text&gt;</td><td>Send a notice.</td></tr>
+    <tr><td>/say &lt;text&gt;</td><td>Send to this window, slashes and all.</td></tr>
+    <tr><td>/me &lt;text&gt;</td><td>Send an action to this window.</td></tr>
+    <tr><td>/describe &lt;target&gt; &lt;text&gt;</td><td>Send an action to a named target.</td></tr>
+    <tr><td>/amsg &lt;text&gt;</td><td>Send to every channel you are on.</td></tr>
+    <tr><td>/ame &lt;text&gt;</td><td>Send an action to every channel you are on.</td></tr>
+    <tr><td>/binary &lt;text&gt;</td><td>Send to this window in ones and zeros, over several lines if long.</td></tr>
+    <tr><td>/query &lt;nick&gt;</td><td>Open a private window.</td></tr>
+    <tr><td>/nick &lt;nick&gt;</td><td>Change nickname.</td></tr>
+    <tr><td>/away [reason]</td><td>Mark yourself away.</td></tr>
+    <tr><td>/back</td><td>Come back from away.</td></tr>
+  </table></div>
+
+  <h3>Channels and channel operators</h3>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/topic [#channel] [text]</td><td>Show a topic, or set it.</td></tr>
+    <tr><td>/names [#channel]</td><td>List the users on a channel.</td></tr>
+    <tr><td>/list [pattern]</td><td>Ask the server for its channel list; fills the channel-list window.</td></tr>
+    <tr><td>/invite &lt;nick&gt; [#channel]</td><td>Invite someone in.</td></tr>
+    <tr><td>/mode [target] &lt;modes&gt; [args]</td><td>Set modes.</td></tr>
+    <tr><td>/op, /deop [#channel] &lt;nick…&gt;</td><td>Give or take operator status, several nicks at once.</td></tr>
+    <tr><td>/voice, /devoice [#channel] &lt;nick…&gt;</td><td>Give or take voice.</td></tr>
+    <tr><td>/kick [#channel] &lt;nick&gt; [reason]</td><td>Remove someone. Alias <code>/k</code>.</td></tr>
+    <tr><td>/ban [#channel] &lt;nick|mask&gt;</td><td>Ban. A bare nick becomes <code>nick!*@*</code>; a partial mask is completed (<code>*amelia@host</code> → <code>*!*amelia@host</code>). Alias <code>/b</code>.</td></tr>
+    <tr><td>/unban [#channel] &lt;nick|mask&gt;</td><td>Lift a ban.</td></tr>
+    <tr><td>/kickban [#channel] &lt;nick&gt; [reason]</td><td>Ban first, then kick, so there is no gap to walk back through. Alias <code>/kb</code>.</td></tr>
+    <tr><td>/autoop [-r] [mask] [#channel]</td><td>Op whoever matches, on join. Bare lists, <code>-r</code> removes. Alias <code>/aop</code>.</td></tr>
+    <tr><td>/autovoice [-r] [mask] [#channel]</td><td>Voice whoever matches, on join. Alias <code>/avoice</code>.</td></tr>
+  </table></div>
+
+  <h3>Looking people and servers up</h3>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/whois &lt;nick&gt;</td><td>Look a user up, idle time included. Alias <code>/w</code>.</td></tr>
+    <tr><td>/whowas &lt;nick&gt;</td><td>Look up someone who has left.</td></tr>
+    <tr><td>/ctcp &lt;target&gt; &lt;request&gt; [args]</td><td>Send a CTCP request: VERSION, TIME, PING, …</td></tr>
+    <tr><td>/ping &lt;nick&gt;</td><td>Time a CTCP round trip.</td></tr>
+    <tr><td>/links [[server] mask]</td><td>List the servers linked to the network, with hop count and description.</td></tr>
+  </table></div>
+
+  <h3>The session and the client</h3>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/server [-m] &lt;host&gt;[:port] [port] [-plain] [-insecure]</td><td>Connect. <code>-m</code> opens a new network. Alias <code>/connect</code>.</td></tr>
+    <tr><td>/disconnect</td><td>Drop the connection without quitting.</td></tr>
+    <tr><td>/quit [reason]</td><td>Disconnect and close the client. Alias <code>/exit</code>. Without a reason the signature <code>Miracle IRC &lt;version&gt; - https://miracle.thern.io</code> is used.</td></tr>
+    <tr><td>/clear</td><td>Empty this window's scrollback.</td></tr>
+    <tr><td>/close</td><td>Close this window (parting a channel first).</td></tr>
+    <tr><td>/ignore [nick|mask]</td><td>Hide someone, or list who is hidden.</td></tr>
+    <tr><td>/unignore &lt;nick|mask&gt;</td><td>Stop ignoring someone.</td></tr>
+    <tr><td>/dcc send &lt;nick&gt; [file]</td><td>Send a file directly to someone; without a file a picker opens.</td></tr>
+    <tr><td>/alias, /unalias, /on, /scripts</td><td>See <a href="#scripting">Scripting</a>.</td></tr>
+    <tr><td>/raw &lt;line&gt;</td><td>Send a protocol line exactly as typed. Alias <code>/quote</code>.</td></tr>
+    <tr><td>/help [command]</td><td>List the commands, or explain one.</td></tr>
+  </table></div>
+</article>
+
+<!-- ============================================================ -->
+<article id="oper" data-title="IRC operator commands">
+  <h2><span class="num">08</span>IRC operator commands</h2>
+  <p>For server operators on ratbox, charybdis, solanum, UnrealIRCd and InspIRCd. Which ones a server knows, and who may use them, is the server's business: an unknown one answers 421, a forbidden one 481. Arguments go in the order you type them, so a ban's duration can come first (ratbox family) or after the mask (Unreal, InspIRCd). A reason of several words arrives whole. What went out is echoed, with an <code>/oper</code> password starred out.</p>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/oper &lt;name&gt; &lt;password&gt;</td><td>Become an IRC operator.</td></tr>
+    <tr><td>/kill &lt;nick&gt; [reason]</td><td>Disconnect someone from the network.</td></tr>
+    <tr><td>/kline, /unkline</td><td>Ban a <code>user@host</code> from this server, or lift it.</td></tr>
+    <tr><td>/gline, /ungline</td><td>Ban a mask from the whole network.</td></tr>
+    <tr><td>/dline, /undline</td><td>Refuse connections from an IP or CIDR.</td></tr>
+    <tr><td>/zline, /gzline</td><td>Refuse an address before it registers; network-wide with gzline.</td></tr>
+    <tr><td>/xline, /unxline</td><td>Ban by real name.</td></tr>
+    <tr><td>/resv, /unresv</td><td>Reserve a channel or nick.</td></tr>
+    <tr><td>/shun, /unshun</td><td>Silence a user.</td></tr>
+    <tr><td>/wallops, /operwall, /globops, /locops</td><td>Message +w users, the other opers, opers network-wide, or this server's opers.</td></tr>
+    <tr><td>/sajoin, /sanick, /saquit</td><td>Put someone in a channel, change their nick, or make them quit.</td></tr>
+    <tr><td>/chghost, /chgident, /chgname</td><td>Change someone's host, ident or real name.</td></tr>
+    <tr><td>/stats &lt;letter&gt; [server]</td><td>Ask a server for its tables.</td></tr>
+    <tr><td>/trace, /etrace</td><td>Follow the path to a server or user.</td></tr>
+    <tr><td>/testline, /testmask</td><td>See which ban or how many users a mask matches.</td></tr>
+    <tr><td>/rehash [option]</td><td>Make the server reread its config.</td></tr>
+    <tr><td>/squit &lt;server&gt; [reason]</td><td>Unlink a server.</td></tr>
+    <tr><td>/sconnect</td><td>Server CONNECT (since <code>/connect</code> dials).</td></tr>
+    <tr><td>/set &lt;option&gt; &lt;value&gt;</td><td>Change a server setting at runtime.</td></tr>
+    <tr><td>/closeunreg</td><td>Server CLOSE: drop connections still registering.</td></tr>
+    <tr><td>/die, /restart [server]</td><td>Shut down or restart the server. Both ask first.</td></tr>
+  </table></div>
+</article>
+
+<!-- ============================================================ -->
+<article id="ops" data-title="Auto-op, bans & operit">
+  <h2><span class="num">09</span>Auto-op, bans and "operit"</h2>
+
+  <h3>Auto-op and auto-voice</h3>
+  <p>A list of standing instructions: when someone whose <code>nick!user@host</code> matches joins a channel where you hold op, they get the mode. Manage it with <code>/autoop</code> and <code>/autovoice</code>, from a nick's menu (made for <code>*!*@host</code> on this channel), or under <span class="path">Settings → IRC → Auto op/voice</span> as a table. Typed in a channel, a rule is scoped to that channel; <code>*</code> means everywhere. Nothing is sent where you hold no op (a halfop may voice but not op), and anyone who already has the mode or better is left alone.</p>
+
+  <h3>Op for an IRC operator who asks</h3>
+  <p>Under the same settings page, name a word (<code>operit</code> by default) and the channels it works in. When someone says it there while you hold op, a quiet WHOIS asks the server whether they are an IRC operator. If they are, they get <code>+o</code>; if not, a line in the channel says so. The WHOIS itself is never shown.</p>
+
+  <h3>The ban list</h3>
+  <p><b>Double-click</b> anywhere in a channel's scrollback to open its ban list, as in mIRC. It shows a channel's bans (<code>+b</code>) and, where the server supports them, exceptions (<code>+e</code>), with mask, who set it and when, and a Refresh button.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="highlight" data-title="Highlights, ignore & notifications">
+  <h2><span class="num">10</span>Highlights, ignore and notifications</h2>
+  <h3>Highlights</h3>
+  <p>Under <span class="path">Settings → IRC → Highlight</span> your own nick can be switched off as a trigger, and any other words added. Words match whole, so <code>jon</code> is not triggered by <code>jonas</code>. Actions (<code>/me</code>) that name you count too.</p>
+
+  <h3>Ignore</h3>
+  <p><span class="path">Settings → IRC → Ignore</span> is the list <code>/ignore</code> edits and a nick's <b>Ignore</b> adds to: masks, with Add and Remove. Partial masks are completed the same way as bans.</p>
+
+  <h3>Notifications</h3>
+  <p>One switch for all of it under <span class="path">View → Notifications</span> and <span class="path">Settings → General</span>, with the desktop popup and the sound as separate switches beneath it. A mention or a private message arrives as a desktop notification while the client is not in front. Popups escape markup, so a message cannot put a link or a remote image into one.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="themes" data-title="Themes, fonts & transparency">
+  <h2><span class="num">11</span>Themes, fonts and transparency</h2>
+  <p>Pick under <span class="path">Settings → Display → Themes</span>; the choice is shown live, Cancel undoes it, and it is remembered.</p>
+  <div class="tablebox"><table>
+    <tr><th>Theme</th><th>Look</th></tr>
+    <tr><td>Dark</td><td>The default: dark slate with soft event colours and the system's monospace font.</td></tr>
+    <tr><td>Light</td><td>The same on white.</td></tr>
+    <tr><td>mIRC (--mirc)</td><td>Black on white with the event colours measured from mIRC's own sixteen, in Fixedsys 9pt (or a fixed-pitch fallback).</td></tr>
+    <tr><td>Northern (--northern)</td><td>Deep blue with a colour per nick.</td></tr>
+    <tr><td>Transparent (--transparent)</td><td>Every panel smoked glass over the desktop, at most 55% solid, with near-white text and bright nick colours legible over any wallpaper.</td></tr>
+  </table></div>
+  <ul>
+    <li><b>Font:</b> <span class="path">Settings → Display</span> lists every installed font with a size. It sits on top of the theme, so switching theme keeps it; "Use the theme's font" hands it back.</li>
+    <li><b>Transparency:</b> the server list, the chat window and the member list each have a slider from 30% to 100%. The edit box follows its chat window. Needs a compositing desktop (KDE Plasma, GNOME, …).</li>
+    <li><b>Colours:</b> the three activity colours are editable under <span class="path">Settings → Display → Colours</span>.</li>
+  </ul>
+</article>
+
+<!-- ============================================================ -->
+<article id="sharing" data-title="Sharing screenshots & files">
+  <h2><span class="num">12</span>Sharing screenshots and files</h2>
+  <p>The <b>Share</b> button on the toolbar offers four things: pick a region of the desktop, grab the whole desktop, grab this window, or choose a file. It is uploaded to a media host and the link lands in the edit box, ready to send with a caption around it. <b>Pasting a picture</b> into the edit box does the same.</p>
+  <p>The host is <code>media.thern.io</code> by default. Under <span class="path">Settings → Sharing</span> the endpoint, token and form field name can be changed, so anything that takes a multipart POST and answers with a URL will do. The answer must be an http(s) address.</p>
+
+  <h3>DCC</h3>
+  <p><code>/dcc send &lt;nick&gt; [file]</code> sends a file directly. Incoming offers are asked about one at a time, as plain text; offers pointing at port 0, a port below 1024 or address 0 are refused, and never more is written than the size you accepted.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="ascii" data-title="Play a text file (ASCII art)">
+  <h2><span class="num">13</span>Play a text file (ASCII art)</h2>
+  <p>Right-click a channel's or query's scrollback and pick <b>Play Text File…</b>. The file is sent in one go so the picture lands whole; through a bouncer that is safe, since ZNC paces it to the network.</p>
+  <ul>
+    <li>UTF-8 files are read as UTF-8, <code>.nfo</code> and <code>.diz</code> as code page 437, anything else as Latin-1.</li>
+    <li>For a strict server, set <code>play/delayMs</code> in the config (250 or more) to send a line at a time. The same menu then offers to stop it.</li>
+  </ul>
+</article>
+
+<!-- ============================================================ -->
+<article id="channels" data-title="Channel list & favourites">
+  <h2><span class="num">14</span>Channel list and favourites</h2>
+  <p>The <b>Channel list</b> button opens a window that a <code>/list</code> fills as replies stream in: filter by name or topic, sort by any column, busiest first. Double-click a row to join. It does not block the client, so you can keep chatting while it loads.</p>
+  <p><b>Favourites</b> on the toolbar keeps channels you return to: one click joins, and the current channel can be added or any removed.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="notepad" data-title="Notepad">
+  <h2><span class="num">15</span>Notepad</h2>
+  <p>A scratch pad on the toolbar for whatever is worth keeping from a conversation. It saves to <span class="path">notes.txt</span> beside the configuration as you type, with no Save button, and shows the path as a link with a <b>Copy path</b> button. It remembers its size and place, and stays open beside your windows rather than blocking them.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="scripting" data-title="Scripting: aliases & events">
+  <h2><span class="num">16</span>Scripting: aliases and events</h2>
+  <p>A first slice of mIRC-style scripting.</p>
+  <h3>Aliases</h3>
+  <pre><code>/alias hi /me waves at $1
+/alias ns /msg NickServ $1-</code></pre>
+  <p>Variables: <code>$1</code>, <code>$2</code>… for words, <code>$2-</code> for "the second word onwards", <code>$me</code> for your nick, <code>$nick</code> and <code>$chan</code>. Several commands are separated with <code> | </code> (a bar with a space on each side). Built-in commands always win, so an alias cannot redefine <code>/msg</code>. <code>/unalias &lt;name&gt;</code> removes one.</p>
+  <h3>Events</h3>
+  <pre><code>/on TEXT *hello* /msg $chan hello $nick!</code></pre>
+  <p><code>/on TEXT &lt;match&gt; &lt;command&gt;</code> runs a command when a message matches the wildcard pattern. <code>/scripts</code> lists all aliases and handlers.</p>
+  <div class="note"><b>Safe by design:</b> what someone says is only ever an argument. A line such as <code>hello | /quit</code> said in a channel cannot run as a command through your handler.</div>
+</article>
+
+<!-- ============================================================ -->
+<article id="logging" data-title="Logging">
+  <h2><span class="num">17</span>Logging</h2>
+  <p>Switch logging on under <span class="path">Settings → General</span>, with separate switches for channels, private queries and server windows. The folder is shown with a button that opens it. Logs are written to <span class="path">~/.config/MiracleIRC/logs/&lt;network&gt;/&lt;window&gt;.log</span> and are readable by you only.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="ident" data-title="Ident (port 113)">
+  <h2><span class="num">18</span>Ident (port 113)</h2>
+  <p>Without an ident daemon the client still works; your user name just gets a <code>~</code> in front. <span class="path">Settings → Connect → Identd</span> reports whether a daemon is installed, whether its service is enabled and running, and whether anything is actually listening on port 113. It can install or enable <code>oidentd</code> for you through <code>pkexec</code>, and shows the exact command before it runs. On FreeBSD it offers <code>pkg install oidentd</code>.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="updates" data-title="Updates, autostart & About">
+  <h2><span class="num">19</span>Updates, autostart and About</h2>
+  <h3>Quiet update check</h3>
+  <p>A few seconds after start, and then once an hour, the client reads the apt repository's index. If a genuinely newer build exists, a clickable mark appears in the status bar, never a popup. Clicking it downloads the package (progress in the mark), checks its SHA-256, installs it through <code>pkexec</code> and then asks whether to restart. It only accepts https and a package on the same host as the index. Self-update is for the Debian package; Fedora and FreeBSD update through dnf and the installer.</p>
+  <h3>Start with the session</h3>
+  <p>A box under <span class="path">Settings → General</span> writes a desktop entry to <span class="path">~/.config/autostart</span> pointing at the client actually running. Untick it to remove the entry.</p>
+  <h3>About</h3>
+  <p><span class="path">Help → About</span> shows the version, the commit it was built from, the Qt and TLS versions, and a button that copies it all for a bug report. <code>miracle --version</code> prints the same.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="mobile" data-title="The phone app">
+  <h2><span class="num">20</span>The phone app</h2>
+  <p>MiracleIRC for phones is a Qt Quick client for Android, built on the same protocol core as the desktop.</p>
+  <ul>
+    <li>Every network in one list with unread counts; channels and private messages.</li>
+    <li>mIRC colours, clickable links and channels, nick completion and the everyday commands.</li>
+    <li>A member list with op, voice and kick.</li>
+    <li>A foreground service keeps connections up while the app is in the background; mentions and private messages arrive as system notifications. Back sends the app to the background instead of quitting.</li>
+    <li>On a tablet, or a phone turned sideways, the window list stays open beside the chat.</li>
+  </ul>
+  <p>iOS builds but has no notifications yet, and iOS pauses a background app's sockets, so use a bouncer there.</p>
+</article>
+
+<!-- ============================================================ -->
+<article id="files" data-title="Files & security">
+  <h2><span class="num">21</span>Files and security</h2>
+  <div class="tablebox"><table>
+    <tr><th>Path</th><th>What is in it</th></tr>
+    <tr><td>~/.config/MiracleIRC/MiracleIRC.conf</td><td>All settings: networks, theme, favourites, highlights, ignore, auto-op, aliases.</td></tr>
+    <tr><td>~/.config/MiracleIRC/notes.txt</td><td>The notepad.</td></tr>
+    <tr><td>~/.config/MiracleIRC/logs/</td><td>Logs, one folder per network.</td></tr>
+    <tr><td>~/.config/autostart/</td><td>The autostart entry, when enabled.</td></tr>
+  </table></div>
+  <p>The settings file holds server, SASL and oper passwords in plain text, so it is made readable by its owner only, on every start. Logs are owner-only too.</p>
+  <ul>
+    <li>CR, LF and NUL are stripped from everything sent, so nothing you receive can smuggle a second command into a line you send.</li>
+    <li>Automatic CTCP replies are rationed (four at once, then one every two seconds) so a flood of requests cannot get you kicked for flooding.</li>
+    <li>The binaries are built position-independent with stack protectors, hardened library assertions and full RELRO.</li>
+  </ul>
+  <p>Report a vulnerability as described in <a href="https://github.com/TheJonaz/miracleirc/blob/master/SECURITY.md">SECURITY.md</a>. Packages are signed with GPG <span class="mono">EB77 FD03 224B 4C6D 2F62 EEAE 777D 680A 8935 D0E6</span>.</p>
+</article>
+
+    <p class="empty hidden" id="none">Nothing in the wiki matches that. Try a command name like <code>ban</code>, or a word like <code>theme</code>.</p>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <p><b style="color:var(--ink)">Miracle IRC</b> — a native IRC client for Linux, written from scratch in C++20 on Qt&nbsp;6. GPL-3.0-or-later. &nbsp;·&nbsp; <a href="/">Home</a> &nbsp;·&nbsp; <a href="https://cdn.thern.io/app/miracleirc">Download</a> &nbsp;·&nbsp; <a href="https://github.com/TheJonaz/miracleirc">GitHub</a></p>
+  </div>
+</footer>
+
+<script>
+  const arts = [...document.querySelectorAll('article')];
+  const toc = document.getElementById('toc');
+  arts.forEach((a, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<a href="#${a.id}"><span class="n">${String(i + 1).padStart(2, '0')}</span>${a.dataset.title.replace(/&/g, '&amp;')}</a>`;
+    toc.appendChild(li);
+  });
+  const links = [...toc.querySelectorAll('a')];
+
+  const spy = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        links.forEach(l => l.classList.toggle('on', l.getAttribute('href') === '#' + e.target.id));
+      }
+    });
+  }, {rootMargin: '-90px 0px -70% 0px'});
+  arts.forEach(a => spy.observe(a));
+
+  const q = document.getElementById('q');
+  q.addEventListener('input', () => {
+    const term = q.value.trim().toLowerCase();
+    let shown = 0;
+    arts.forEach((a, i) => {
+      const hit = !term || a.textContent.toLowerCase().includes(term);
+      a.classList.toggle('hidden', !hit);
+      links[i].parentElement.classList.toggle('hidden', !hit);
+      if (hit) shown++;
+    });
+    document.getElementById('none').classList.toggle('hidden', shown > 0);
+  });
+</script>
+</body>
+</html>

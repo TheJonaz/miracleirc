@@ -58,6 +58,13 @@ client assumes and how to report a problem.
 
 ### Added
 
+- **Feedback, beside Notes.** The Notes window has a second tab: a list of
+  ideas and suggestions of its own, kept in `feedback.txt` beside
+  `notes.txt`, each with a checkbox. *Send checked...* opens a new issue on
+  the GitHub tracker in the browser, filled in with the ticked lines; nothing
+  leaves the machine until Submit is pressed there. The notes themselves are
+  never part of it.
+
 - **Scripting.** A language in the shape of mIRC's, in script files:
   aliases (`alias -l` for local ones, usable as `$identifiers` with
   `/return`), events (TEXT, ACTION, NOTICE, JOIN, PART, KICK, QUIT, NICK,

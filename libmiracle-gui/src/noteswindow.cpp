@@ -10,7 +10,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
+#include <QShortcut>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -18,8 +21,6 @@
 #include <QSettings>
 #include <QSizePolicy>
 #include <QTabWidget>
-#include <QTextBlock>
-#include <QTextCursor>
 #include <QTextStream>
 #include <QTime>
 #include <QTimer>
@@ -45,24 +46,6 @@ constexpr auto kNewIssueUrl = "https://github.com/TheJonaz/miracleirc/issues/new
 /// list goes on the clipboard instead of into the address.
 constexpr qsizetype kMaxUrlLength = 7000;
 
-constexpr int kLineRole = Qt::UserRole;
-constexpr int kKeyRole = Qt::UserRole + 1;
-
-/// A note line as it is shown and sent: without the list marker it was typed
-/// with, since the checkbox is the marker now.
-QString ideaText(const QString& line) {
-    QString text = line.trimmed();
-    for (const QString& marker : {QStringLiteral("- [ ] "), QStringLiteral("- [x] "),
-                                  QStringLiteral("- [X] "), QStringLiteral("- "),
-                                  QStringLiteral("* "), QStringLiteral("• ")}) {
-        if (text.startsWith(marker)) {
-            text = text.mid(marker.size()).trimmed();
-            break;
-        }
-    }
-    return text;
-}
-
 QByteArray encoded(const QString& value) {
     // Everything but the unreserved set: a '+' left bare would arrive as a
     // space, and an '&' would cut the body short.
@@ -83,6 +66,10 @@ QString NotesWindow::filePath() {
     return base.filePath(QStringLiteral("notes.txt"));
 }
 
+QString NotesWindow::feedbackPath() {
+    return QFileInfo(filePath()).absoluteDir().filePath(QStringLiteral("feedback.txt"));
+}
+
 QString NotesWindow::ideaUrl(const QStringList& ideas, bool* tooLong) {
     QString title;
     if (ideas.size() == 1) {
@@ -92,13 +79,13 @@ QString NotesWindow::ideaUrl(const QStringList& ideas, bool* tooLong) {
         }
         title = QStringLiteral("Idea: ") + title;
     } else {
-        title = QStringLiteral("Ideas from Notes (%1)").arg(ideas.size());
+        title = QStringLiteral("Ideas from Feedback (%1)").arg(ideas.size());
     }
     QString body;
     for (const QString& idea : ideas) {
         body += QStringLiteral("- ") + idea + QLatin1Char('\n');
     }
-    body += QStringLiteral("\n_Sent from the Notes checklist in MiracleIRC %1._\n")
+    body += QStringLiteral("\n_Sent from Feedback in MiracleIRC %1._\n")
                 .arg(versionString());
 
     const auto build = [&title](const QString& text) {
@@ -156,48 +143,63 @@ NotesWindow::NotesWindow(QWidget* parent) : QDialog(parent) {
     status_->setEnabled(false);
     status_->setWordWrap(true);
 
-    // The checklist page.
-    auto* checklistPage = new QWidget(this);
-    auto* hint = new QLabel(tr("Every line of your notes, with a box. Tick the ones that "
-                               "are ideas or suggestions for MiracleIRC and send them."),
-                            checklistPage);
+    // The feedback page: its own list, never the notes.
+    auto* feedbackPage = new QWidget(this);
+    auto* hint = new QLabel(tr("Ideas and suggestions for MiracleIRC. Write one, press Enter, "
+                               "tick the ones you want to send. Your notes are never sent."),
+                            feedbackPage);
     hint->setWordWrap(true);
-    checklist_ = new QListWidget(checklistPage);
-    checklist_->setToolTip(tr("Double-click a line to edit it in the notes."));
-    connect(checklist_, &QListWidget::itemChanged, this, &NotesWindow::checklistItemChanged);
-    connect(checklist_, &QListWidget::itemDoubleClicked, this, &NotesWindow::jumpToLine);
+    feedbackInput_ = new QLineEdit(feedbackPage);
+    feedbackInput_->setPlaceholderText(tr("An idea or a suggestion..."));
+    feedbackInput_->setClearButtonEnabled(true);
+    connect(feedbackInput_, &QLineEdit::returnPressed, this, &NotesWindow::addFeedback);
+    addButton_ = new QPushButton(tr("Add"), feedbackPage);
+    connect(addButton_, &QPushButton::clicked, this, &NotesWindow::addFeedback);
+    connect(feedbackInput_, &QLineEdit::textChanged, this, &NotesWindow::updateFeedbackButtons);
 
-    checkedCount_ = new QLabel(checklistPage);
-    sendButton_ = new QPushButton(tr("Send checked as ideas..."), checklistPage);
+    feedback_ = new QListWidget(feedbackPage);
+    feedback_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    feedback_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    feedback_->setToolTip(tr("Double-click or F2 to edit; Delete removes."));
+    connect(feedback_, &QListWidget::itemChanged, this, &NotesWindow::feedbackChanged);
+    connect(feedback_, &QListWidget::itemSelectionChanged, this,
+            &NotesWindow::updateFeedbackButtons);
+    auto* deleteKey = new QShortcut(QKeySequence::Delete, feedback_);
+    deleteKey->setContext(Qt::WidgetShortcut);
+    connect(deleteKey, &QShortcut::activated, this, &NotesWindow::removeFeedback);
+
+    checkedCount_ = new QLabel(feedbackPage);
+    removeButton_ = new QPushButton(tr("Remove"), feedbackPage);
+    connect(removeButton_, &QPushButton::clicked, this, &NotesWindow::removeFeedback);
+    sendButton_ = new QPushButton(tr("Send checked..."), feedbackPage);
     sendButton_->setToolTip(tr("Opens a new issue on the MiracleIRC tracker in your browser, "
                                "filled in. Nothing is sent until you press Submit there."));
     connect(sendButton_, &QPushButton::clicked, this, &NotesWindow::sendChecked);
-    copyCheckedButton_ = new QPushButton(tr("Copy checked"), checklistPage);
+    copyCheckedButton_ = new QPushButton(tr("Copy checked"), feedbackPage);
     connect(copyCheckedButton_, &QPushButton::clicked, this, &NotesWindow::copyChecked);
-    uncheckButton_ = new QPushButton(tr("Uncheck all"), checklistPage);
+    uncheckButton_ = new QPushButton(tr("Uncheck all"), feedbackPage);
     connect(uncheckButton_, &QPushButton::clicked, this, &NotesWindow::uncheckAll);
 
-    auto* checklistButtons = new QHBoxLayout;
-    checklistButtons->addWidget(checkedCount_, 1);
-    checklistButtons->addWidget(uncheckButton_);
-    checklistButtons->addWidget(copyCheckedButton_);
-    checklistButtons->addWidget(sendButton_);
+    auto* inputRow = new QHBoxLayout;
+    inputRow->addWidget(feedbackInput_, 1);
+    inputRow->addWidget(addButton_);
 
-    auto* checklistLayout = new QVBoxLayout(checklistPage);
-    checklistLayout->addWidget(hint);
-    checklistLayout->addWidget(checklist_, 1);
-    checklistLayout->addLayout(checklistButtons);
+    auto* feedbackButtons = new QHBoxLayout;
+    feedbackButtons->addWidget(checkedCount_, 1);
+    feedbackButtons->addWidget(removeButton_);
+    feedbackButtons->addWidget(uncheckButton_);
+    feedbackButtons->addWidget(copyCheckedButton_);
+    feedbackButtons->addWidget(sendButton_);
+
+    auto* feedbackLayout = new QVBoxLayout(feedbackPage);
+    feedbackLayout->addWidget(hint);
+    feedbackLayout->addLayout(inputRow);
+    feedbackLayout->addWidget(feedback_, 1);
+    feedbackLayout->addLayout(feedbackButtons);
 
     tabs_ = new QTabWidget(this);
     tabs_->addTab(editor_, tr("&Text"));
-    tabs_->addTab(checklistPage, tr("&Checklist"));
-    // Built when it is looked at: the text is the one source, and rebuilding
-    // on every keystroke would only be thrown away.
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
-        if (index == 1) {
-            rebuildChecklist();
-        }
-    });
+    tabs_->addTab(feedbackPage, tr("&Feedback"));
 
     saveTimer_ = new QTimer(this);
     saveTimer_->setSingleShot(true);
@@ -217,8 +219,10 @@ NotesWindow::NotesWindow(QWidget* parent) : QDialog(parent) {
     load();
 
     QSettings settings;
-    checked_ = settings.value(QStringLiteral("notes/checked")).toStringList();
-    updateChecklistButtons();
+    // The old checklist kept ticks of note lines here; the notes are not a
+    // list any more.
+    settings.remove(QStringLiteral("notes/checked"));
+    loadFeedback();
     const QByteArray geometry = settings.value(QStringLiteral("notes/geometry")).toByteArray();
     if (!geometry.isEmpty()) {
         restoreGeometry(geometry);
@@ -282,93 +286,116 @@ void NotesWindow::copyPath() {
     status_->setText(tr("Path copied to the clipboard."));
 }
 
-void NotesWindow::rebuildChecklist() {
-    const QSignalBlocker blocker(checklist_);
-    checklist_->clear();
-    QStringList stillThere;
-    const QStringList lines = editor_->toPlainText().split(QLatin1Char('\n'));
-    for (int i = 0; i < lines.size(); ++i) {
-        const QString text = ideaText(lines.at(i));
-        if (text.isEmpty()) {
-            continue;
+void NotesWindow::loadFeedback() {
+    const QSignalBlocker blocker(feedback_);
+    feedback_->clear();
+    QFile file(feedbackPath());
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QTextStream in(&file);
+        while (!in.atEnd()) {
+            QString line = in.readLine().trimmed();
+            bool checked = false;
+            if (line.startsWith(QStringLiteral("- [x] "), Qt::CaseInsensitive)) {
+                checked = true;
+                line = line.mid(6);
+            } else if (line.startsWith(QStringLiteral("- [ ] "))) {
+                line = line.mid(6);
+            }
+            line = line.trimmed();
+            if (!line.isEmpty()) {
+                appendFeedback(line, checked);
+            }
         }
-        auto* item = new QListWidgetItem(text, checklist_);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
-        const bool on = checked_.contains(text);
-        item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
-        item->setData(kLineRole, i);
-        item->setData(kKeyRole, text);
-        if (on && !stillThere.contains(text)) {
-            stillThere << text;
-        }
     }
-    // A ticked line that was since edited or deleted is not ticked any more;
-    // forgetting it keeps the setting from growing without end.
-    if (stillThere != checked_) {
-        checked_ = stillThere;
-        QSettings().setValue(QStringLiteral("notes/checked"), checked_);
-    }
-    if (checklist_->count() == 0) {
-        auto* empty = new QListWidgetItem(tr("No notes yet. Write one line per idea on the "
-                                             "Text tab."),
-                                          checklist_);
-        empty->setFlags(Qt::NoItemFlags);
-    }
-    updateChecklistButtons();
+    updateFeedbackButtons();
 }
 
-void NotesWindow::checklistItemChanged(QListWidgetItem* item) {
-    const QString key = item->data(kKeyRole).toString();
-    if (key.isEmpty()) {
+void NotesWindow::saveFeedback() {
+    const QString path = feedbackPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        status_->setText(tr("Could not write %1: %2").arg(path, file.errorString()));
         return;
     }
-    const bool on = item->checkState() == Qt::Checked;
-    checked_.removeAll(key);
-    if (on) {
-        checked_ << key;
+    QTextStream out(&file);
+    for (int i = 0; i < feedback_->count(); ++i) {
+        const QListWidgetItem* item = feedback_->item(i);
+        out << (item->checkState() == Qt::Checked ? "- [x] " : "- [ ] ") << item->text()
+            << '\n';
     }
-    // The same line written twice is one idea; keep the copies in step.
-    const QSignalBlocker blocker(checklist_);
-    for (int i = 0; i < checklist_->count(); ++i) {
-        QListWidgetItem* other = checklist_->item(i);
-        if (other != item && other->data(kKeyRole).toString() == key) {
-            other->setCheckState(item->checkState());
-        }
-    }
-    QSettings().setValue(QStringLiteral("notes/checked"), checked_);
-    updateChecklistButtons();
 }
 
-void NotesWindow::jumpToLine(QListWidgetItem* item) {
-    if (item->data(kKeyRole).toString().isEmpty()) {
+QListWidgetItem* NotesWindow::appendFeedback(const QString& text, bool checked) {
+    auto* item = new QListWidgetItem(text, feedback_);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable |
+                   Qt::ItemIsEditable);
+    item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    return item;
+}
+
+void NotesWindow::addFeedback() {
+    // One line each: the file is one idea per line, and a newline pasted in
+    // would split it in two on the next load.
+    const QString text = feedbackInput_->text().simplified();
+    if (text.isEmpty()) {
         return;
     }
-    const QTextBlock block = editor_->document()->findBlockByNumber(item->data(kLineRole).toInt());
-    if (!block.isValid()) {
+    {
+        const QSignalBlocker blocker(feedback_);
+        // Ticked from the start: writing it down here is already saying it
+        // is one to send.
+        feedback_->scrollToItem(appendFeedback(text, true));
+    }
+    feedbackInput_->clear();
+    saveFeedback();
+    updateFeedbackButtons();
+}
+
+void NotesWindow::removeFeedback() {
+    const QList<QListWidgetItem*> selected = feedback_->selectedItems();
+    if (selected.isEmpty()) {
         return;
     }
-    tabs_->setCurrentIndex(0);
-    QTextCursor cursor(block);
-    cursor.movePosition(QTextCursor::EndOfBlock);
-    editor_->setTextCursor(cursor);
-    editor_->setFocus();
+    {
+        const QSignalBlocker blocker(feedback_);
+        qDeleteAll(selected);
+    }
+    saveFeedback();
+    updateFeedbackButtons();
+}
+
+void NotesWindow::feedbackChanged(QListWidgetItem* item) {
+    // An edit that empties a line removes it, as deleting the text would in
+    // any other list.
+    const QString text = item->text().simplified();
+    if (text.isEmpty()) {
+        const QSignalBlocker blocker(feedback_);
+        delete item;
+    } else if (text != item->text()) {
+        const QSignalBlocker blocker(feedback_);
+        item->setText(text);
+    }
+    saveFeedback();
+    updateFeedbackButtons();
 }
 
 QStringList NotesWindow::checkedIdeas() const {
-    // In the order they stand in the notes, once each.
+    // In list order, once each.
     QStringList ideas;
-    for (int i = 0; i < checklist_->count(); ++i) {
-        const QListWidgetItem* item = checklist_->item(i);
-        const QString key = item->data(kKeyRole).toString();
-        if (!key.isEmpty() && item->checkState() == Qt::Checked && !ideas.contains(key)) {
-            ideas << key;
+    for (int i = 0; i < feedback_->count(); ++i) {
+        const QListWidgetItem* item = feedback_->item(i);
+        if (item->checkState() == Qt::Checked && !ideas.contains(item->text())) {
+            ideas << item->text();
         }
     }
     return ideas;
 }
 
-void NotesWindow::updateChecklistButtons() {
-    const qsizetype n = checked_.size();
+void NotesWindow::updateFeedbackButtons() {
+    const qsizetype n = checkedIdeas().size();
+    addButton_->setEnabled(!feedbackInput_->text().trimmed().isEmpty());
+    removeButton_->setEnabled(!feedback_->selectedItems().isEmpty());
     checkedCount_->setText(n == 0 ? tr("Nothing checked") : tr("%n checked", nullptr, int(n)));
     sendButton_->setEnabled(n > 0);
     copyCheckedButton_->setEnabled(n > 0);
@@ -376,7 +403,6 @@ void NotesWindow::updateChecklistButtons() {
 }
 
 void NotesWindow::sendChecked() {
-    rebuildChecklist();
     const QStringList ideas = checkedIdeas();
     if (ideas.isEmpty()) {
         return;
@@ -419,7 +445,6 @@ void NotesWindow::sendChecked() {
 }
 
 void NotesWindow::copyChecked() {
-    rebuildChecklist();
     QString list;
     for (const QString& idea : checkedIdeas()) {
         list += QStringLiteral("- ") + idea + QLatin1Char('\n');
@@ -429,9 +454,14 @@ void NotesWindow::copyChecked() {
 }
 
 void NotesWindow::uncheckAll() {
-    checked_.clear();
-    QSettings().setValue(QStringLiteral("notes/checked"), checked_);
-    rebuildChecklist();
+    {
+        const QSignalBlocker blocker(feedback_);
+        for (int i = 0; i < feedback_->count(); ++i) {
+            feedback_->item(i)->setCheckState(Qt::Unchecked);
+        }
+    }
+    saveFeedback();
+    updateFeedbackButtons();
 }
 
 void NotesWindow::hideEvent(QHideEvent* event) {

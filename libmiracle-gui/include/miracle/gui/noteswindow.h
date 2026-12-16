@@ -9,6 +9,7 @@
 #include "miracle/gui/theme.h"
 
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
 class QPlainTextEdit;
@@ -38,6 +39,9 @@ public:
     /// The file the notes live in. Absolute, and stable across runs.
     [[nodiscard]] static QString filePath();
 
+    /// The file the feedback list lives in, beside the notes.
+    [[nodiscard]] static QString feedbackPath();
+
     /// Where checked notes are sent as ideas: a new issue on the project's
     /// tracker, filled in and left for the user to submit. When the list is
     /// too long for a link, the body asks for a paste and *tooLong is set.
@@ -55,13 +59,16 @@ private:
     void scheduleSave();
     void copyPath();
 
-    // The checklist: every non-empty line of the notes, with a box beside it.
-    // The text stays the one source; which lines are ticked is kept apart, by
-    // their text, so the file is still plain notes any editor can open.
-    void rebuildChecklist();
-    void checklistItemChanged(QListWidgetItem* item);
-    void jumpToLine(QListWidgetItem* item);
-    void updateChecklistButtons();
+    // Feedback: a list of its own, apart from the notes, so nothing written
+    // there can end up on the tracker. Kept in feedback.txt beside notes.txt,
+    // one "- [ ] idea" or "- [x] idea" per line.
+    void loadFeedback();
+    void saveFeedback();
+    void addFeedback();
+    void removeFeedback();
+    void feedbackChanged(QListWidgetItem* item);
+    void updateFeedbackButtons();
+    QListWidgetItem* appendFeedback(const QString& text, bool checked);
     [[nodiscard]] QStringList checkedIdeas() const;
     void sendChecked();
     void copyChecked();
@@ -69,12 +76,14 @@ private:
 
     QTabWidget* tabs_ = nullptr;
     QPlainTextEdit* editor_ = nullptr;
-    QListWidget* checklist_ = nullptr;
+    QLineEdit* feedbackInput_ = nullptr;
+    QListWidget* feedback_ = nullptr;
+    QPushButton* addButton_ = nullptr;
+    QPushButton* removeButton_ = nullptr;
     QPushButton* sendButton_ = nullptr;
     QPushButton* copyCheckedButton_ = nullptr;
     QPushButton* uncheckButton_ = nullptr;
     QLabel* checkedCount_ = nullptr;
-    QStringList checked_;
     QLabel* pathLabel_ = nullptr;
     QLabel* status_ = nullptr;
     QTimer* saveTimer_ = nullptr;

@@ -58,6 +58,21 @@ client assumes and how to report a problem.
 
 ### Added
 
+- **Asking the server, and more operator commands.** `/motd`, `/lusers`,
+  `/version`, `/admin`, `/info`, `/time`, `/map`, `/rules`, `/credits`,
+  `/license`, `/botmotd`, `/helpop`, `/who`, `/userhost`, `/userip`, `/ison`,
+  `/knock`, `/silence` and `/setname` now reach the server instead of
+  answering "Unknown command". For operators, from UnrealIRCd's list:
+  `/tempshun`, `/spamfilter`, `/rmtkl`, `/dccdeny`, `/undccdeny`,
+  `/jumpserver`, `/sethost`, `/setident`, `/opermotd`, `/addmotd`,
+  `/addomotd`, `/sdesc`, `/smodule` (MODULE), `/mkpasswd` (password starred
+  in the echo), `/tsctl` and `/dns`. `/help` lists both groups.
+- **An Oper menu** in the menu bar: server questions for everyone, and once
+  the server says you are an operator, Messages, Bans, Users, Stats and
+  Server. Anything that needs a name or a reason is drafted into the input
+  line, not sent. The nick list's Oper menu gains Shun, Temporary shun, Force
+  part and join, Change nick and host, and USERIP.
+
 - **Feedback, beside Notes.** The Notes window has a second tab: a list of
   ideas and suggestions of its own, kept in `feedback.txt` beside
   `notes.txt`, each with a checkbox. *Send checked...* opens a new issue on

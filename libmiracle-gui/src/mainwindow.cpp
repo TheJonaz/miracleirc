@@ -640,6 +640,11 @@ void MainWindow::buildMenus() {
     settings->setMenuRole(QAction::PreferencesRole);
     connect(settings, &QAction::triggered, this, &MainWindow::openSettings);
 
+    QMenu* oper = menuBar()->addMenu(tr("&Oper"));
+    // Rebuilt as it opens: what it offers follows whether the active network
+    // has made us an operator, and which window a command would answer in.
+    connect(oper, &QMenu::aboutToShow, this, [this, oper]() { populateOperMenu(oper); });
+
     QMenu* window = menuBar()->addMenu(tr("&Window"));
     // Tiling and cascading are a choice of layout, and the client keeps to it
     // until a window is maximised again — see settleWindows.
@@ -670,6 +675,134 @@ void MainWindow::buildMenus() {
         AboutDialog dialog(this);
         dialog.exec();
     });
+}
+
+void MainWindow::populateOperMenu(QMenu* menu) {
+    menu->clear();
+    const bool connected = active_ != nullptr && active_->session().registered();
+    const bool oper = connected && active_->oper;
+
+    // A question goes straight out; anything that needs a name, a mask or a
+    // reason is put in the input line to be finished and sent with Enter —
+    // the same bargain the nick list's Oper menu makes, so nothing that
+    // removes people from a network leaves on one click.
+    const auto run = [this](QMenu* into, const QString& label, const QString& name,
+                            const QString& rest, bool enabled) {
+        QAction* action = into->addAction(label);
+        action->setEnabled(enabled);
+        connect(action, &QAction::triggered, this, [this, name, rest]() {
+            ChatWindow* window = activeWindow();
+            runCommand(window == nullptr ? kStatusKey : window->target(), name, rest);
+        });
+    };
+    const auto draft = [this](QMenu* into, const QString& label, const QString& text,
+                              bool enabled) {
+        QAction* action = into->addAction(label);
+        action->setEnabled(enabled);
+        connect(action, &QAction::triggered, this, [this, text]() {
+            ChatWindow* window = activeWindow();
+            if (window == nullptr) {
+                window = statusWindow();
+            }
+            if (window != nullptr) {
+                window->draftInput(text);
+            }
+        });
+    };
+
+    QMenu* info = menu->addMenu(tr("Server &info"));
+    info->setEnabled(connected);
+    run(info, tr("&Message of the day"), QStringLiteral("motd"), QString(), connected);
+    run(info, tr("&Users and servers (LUSERS)"), QStringLiteral("lusers"), QString(),
+        connected);
+    run(info, tr("&Admin"), QStringLiteral("admin"), QString(), connected);
+    run(info, tr("&Version"), QStringLiteral("version"), QString(), connected);
+    run(info, tr("&Time"), QStringLiteral("time"), QString(), connected);
+    run(info, tr("&Info"), QStringLiteral("info"), QString(), connected);
+    run(info, tr("&Rules"), QStringLiteral("rules"), QString(), connected);
+    info->addSeparator();
+    run(info, tr("&Map"), QStringLiteral("map"), QString(), connected);
+    run(info, tr("&Links"), QStringLiteral("links"), QString(), connected);
+
+    menu->addSeparator();
+    if (!oper) {
+        draft(menu, tr("&Become an operator..."), QStringLiteral("/oper "), connected);
+        menu->addSeparator();
+        QAction* note = menu->addAction(connected ? tr("Not an operator on this network")
+                                                  : tr("Not connected"));
+        note->setEnabled(false);
+        return;
+    }
+
+    QMenu* talk = menu->addMenu(tr("&Messages"));
+    draft(talk, tr("&Wallops..."), QStringLiteral("/wallops "), true);
+    draft(talk, tr("&Globops (all operators)..."), QStringLiteral("/globops "), true);
+    draft(talk, tr("&Locops (this server's operators)..."), QStringLiteral("/locops "), true);
+    draft(talk, tr("&Operwall..."), QStringLiteral("/operwall "), true);
+
+    QMenu* bans = menu->addMenu(tr("&Bans"));
+    draft(bans, tr("&Kill..."), QStringLiteral("/kill "), true);
+    bans->addSeparator();
+    draft(bans, tr("K-line (this server)..."), QStringLiteral("/kline "), true);
+    draft(bans, tr("&G-line (network)..."), QStringLiteral("/gline "), true);
+    draft(bans, tr("&Z-line (address)..."), QStringLiteral("/zline "), true);
+    draft(bans, tr("&D-line (address)..."), QStringLiteral("/dline "), true);
+    draft(bans, tr("&Shun..."), QStringLiteral("/shun "), true);
+    draft(bans, tr("&Temporary shun..."), QStringLiteral("/tempshun "), true);
+    draft(bans, tr("&Exception (E-line)..."), QStringLiteral("/eline "), true);
+    bans->addSeparator();
+    draft(bans, tr("Lift a K-line..."), QStringLiteral("/unkline "), true);
+    draft(bans, tr("Lift a G-line..."), QStringLiteral("/ungline "), true);
+    draft(bans, tr("Remove matching bans (RMTKL)..."), QStringLiteral("/rmtkl "), true);
+    bans->addSeparator();
+    // STATS letters differ between servers; these mean the same on ratbox,
+    // Unreal and InspIRCd.
+    run(bans, tr("List K-lines"), QStringLiteral("stats"), QStringLiteral("k"), true);
+    run(bans, tr("List G-lines"), QStringLiteral("stats"), QStringLiteral("g"), true);
+    run(bans, tr("List spam filters"), QStringLiteral("spamfilter"), QString(), true);
+
+    QMenu* users = menu->addMenu(tr("&Users"));
+    draft(users, tr("Force &join (SAJOIN)..."), QStringLiteral("/sajoin "), true);
+    draft(users, tr("Force &part (SAPART)..."), QStringLiteral("/sapart "), true);
+    draft(users, tr("Change &nick (SANICK)..."), QStringLiteral("/sanick "), true);
+    draft(users, tr("Set channel &modes (SAMODE)..."), QStringLiteral("/samode "), true);
+    draft(users, tr("Change &host (CHGHOST)..."), QStringLiteral("/chghost "), true);
+    draft(users, tr("Change &ident (CHGIDENT)..."), QStringLiteral("/chgident "), true);
+    draft(users, tr("Change &real name (CHGNAME)..."), QStringLiteral("/chgname "), true);
+    users->addSeparator();
+    draft(users, tr("Set my &own host..."), QStringLiteral("/sethost "), true);
+
+    QMenu* stats = menu->addMenu(tr("&Stats"));
+    const std::pair<const char*, const char*> letters[] = {
+        {"u", QT_TR_NOOP("&Uptime (u)")},
+        {"o", QT_TR_NOOP("&Operator blocks (o)")},
+        {"p", QT_TR_NOOP("Operators &online (p)")},
+        {"l", QT_TR_NOOP("&Links and connections (l)")},
+        {"m", QT_TR_NOOP("Command &usage (m)")},
+        {"c", QT_TR_NOOP("&Connect blocks (c)")},
+        {"i", QT_TR_NOOP("&Allow blocks (i)")},
+        {"y", QT_TR_NOOP("&Classes (y)")},
+    };
+    for (const auto& [letter, label] : letters) {
+        run(stats, tr(label), QStringLiteral("stats"), QString::fromLatin1(letter), true);
+    }
+    stats->addSeparator();
+    draft(stats, tr("Other letter..."), QStringLiteral("/stats "), true);
+
+    QMenu* server = menu->addMenu(tr("Se&rver"));
+    run(server, tr("&Trace"), QStringLiteral("trace"), QString(), true);
+    run(server, tr("&Modules"), QStringLiteral("smodule"), QString(), true);
+    run(server, tr("Operators' &MOTD"), QStringLiteral("opermotd"), QString(), true);
+    server->addSeparator();
+    run(server, tr("&Rehash (reread config)"), QStringLiteral("rehash"), QString(), true);
+    draft(server, tr("&Link a server (CONNECT)..."), QStringLiteral("/sconnect "), true);
+    draft(server, tr("&Unlink a server (SQUIT)..."), QStringLiteral("/squit "), true);
+    draft(server, tr("&Jump users to another server..."), QStringLiteral("/jumpserver "),
+          true);
+    server->addSeparator();
+    // Both ask again before anything is sent.
+    run(server, tr("Restart the server..."), QStringLiteral("restart"), QString(), true);
+    run(server, tr("Shut the server &down..."), QStringLiteral("die"), QString(), true);
 }
 
 void MainWindow::buildToolBar() {
@@ -2777,6 +2910,40 @@ const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
          F::Pass, 1, nullptr},
         {"closeunreg", "CLOSE", "/closeunreg", "drop connections still registering (CLOSE)",
          F::Pass, 0, nullptr},
+        {"tempshun", "TEMPSHUN", "/tempshun [-]<nick> [reason]",
+         "shun someone until they disconnect; -nick lifts it", F::Trailing, 1, nullptr},
+        {"spamfilter", "SPAMFILTER", "/spamfilter [add|del] <type> <targets> <action> ...",
+         "list or change the spam filters, as the server spells it", F::Pass, 0, nullptr},
+        {"rmtkl", "RMTKL", "/rmtkl <mask> <types> [-skipperm] [-silent]",
+         "remove every ban that matches a mask", F::Pass, 0, nullptr},
+        {"dccdeny", "DCCDENY", "/dccdeny <filemask> <reason>", "refuse DCC of a file name",
+         F::Trailing, 1, nullptr},
+        {"undccdeny", "UNDCCDENY", "/undccdeny <filemask>", "lift a DCC refusal", F::Pass, 1,
+         nullptr},
+        {"jumpserver", "JUMPSERVER", "/jumpserver <server[:port]> <NEW|ALL> <reason>",
+         "send users to another server", F::Trailing, 2, nullptr},
+
+        {"sethost", "SETHOST", "/sethost <host>", "change your own host", F::Pass, 1,
+         nullptr},
+        {"setident", "SETIDENT", "/setident <ident>", "change your own ident", F::Pass, 1,
+         nullptr},
+        {"opermotd", "OPERMOTD", "/opermotd", "show the operators' message of the day",
+         F::Pass, 0, nullptr},
+        {"addmotd", "ADDMOTD", "/addmotd <text>", "add a line to the MOTD", F::Trailing, 0,
+         nullptr},
+        {"addomotd", "ADDOMOTD", "/addomotd <text>", "add a line to the operators' MOTD",
+         F::Trailing, 0, nullptr},
+        {"sdesc", "SDESC", "/sdesc <description>", "change this server's description",
+         F::Trailing, 0, nullptr},
+        {"smodule", "MODULE", "/smodule [server]",
+         "list the server's loaded modules (MODULE; /module is the client's)",
+         F::Pass, 0, nullptr},
+        {"mkpasswd", "MKPASSWD", "/mkpasswd <method> <password>",
+         "hash a password for the server's config", F::Oper, 2, nullptr},
+        {"tsctl", "TSCTL", "/tsctl <time|alltime|offset ...>",
+         "show or adjust the server clock", F::Pass, 1, nullptr},
+        {"dns", "DNS", "/dns [l|i]", "the server's resolver statistics", F::Pass, 0, nullptr},
+
         {"die", "DIE", "/die [server.name]", "shut the server down", F::Confirm, 0, nullptr},
         {"restart", "RESTART", "/restart [server.name]", "restart the server", F::Confirm, 0,
          nullptr},
@@ -2784,16 +2951,59 @@ const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
     return table;
 }
 
+const std::vector<MainWindow::OperSpec>& MainWindow::queryTable() {
+    // Questions any user may put to a server. Sent as typed, and the answer
+    // comes back to the status window; a server that does not know one says
+    // so with 421.
+    using F = OperForm;
+    static const std::vector<OperSpec> table = {
+        {"motd", "MOTD", "/motd [server]", "the message of the day", F::Pass, 0, nullptr},
+        {"lusers", "LUSERS", "/lusers", "how many users, servers and operators", F::Pass, 0,
+         nullptr},
+        {"version", "VERSION", "/version [server]", "the server's software and version",
+         F::Pass, 0, nullptr},
+        {"admin", "ADMIN", "/admin [server]", "who runs the server", F::Pass, 0, nullptr},
+        {"info", "INFO", "/info [server]", "about the server software", F::Pass, 0, nullptr},
+        {"time", "TIME", "/time [server]", "the server's clock", F::Pass, 0, nullptr},
+        {"map", "MAP", "/map", "the network's servers as a tree", F::Pass, 0, nullptr},
+        {"rules", "RULES", "/rules", "the server's rules", F::Pass, 0, nullptr},
+        {"credits", "CREDITS", "/credits", "who wrote the server", F::Pass, 0, nullptr},
+        {"license", "LICENSE", "/license", "the server's licence", F::Pass, 0, nullptr},
+        {"botmotd", "BOTMOTD", "/botmotd", "the message of the day for bots", F::Pass, 0,
+         nullptr},
+        {"helpop", "HELPOP", "/helpop [topic]", "the server's own help", F::Pass, 0, nullptr},
+        {"who", "WHO", "/who [mask] [flags]", "find users by mask", F::Pass, 0, nullptr},
+        {"userhost", "USERHOST", "/userhost <nick...>", "the user@host of up to five nicks",
+         F::Pass, 1, nullptr},
+        {"userip", "USERIP", "/userip <nick...>", "the address of up to five nicks", F::Pass,
+         1, nullptr},
+        {"ison", "ISON", "/ison <nick...>", "which of these nicks are online", F::Pass, 1,
+         nullptr},
+        {"knock", "KNOCK", "/knock <#channel> [reason]", "ask an invite-only channel in",
+         F::Trailing, 1, nullptr},
+        {"silence", "SILENCE", "/silence [+|-mask]", "refuse messages from a mask at the server",
+         F::Pass, 0, nullptr},
+        {"setname", "SETNAME", "/setname <real name>", "change your real name", F::Trailing,
+         0, nullptr},
+    };
+    return table;
+}
+
 bool MainWindow::runOperCommand(const QString& target, const QString& name,
                                 const QString& rest) {
-    const auto found = std::find_if(operTable().begin(), operTable().end(),
-                                    [&name](const OperSpec& spec) {
-                                        return QString::fromLatin1(spec.names)
-                                            .split(QLatin1Char(' '), Qt::SkipEmptyParts)
-                                            .contains(name);
-                                    });
+    const auto named = [&name](const OperSpec& spec) {
+        return QString::fromLatin1(spec.names)
+            .split(QLatin1Char(' '), Qt::SkipEmptyParts)
+            .contains(name);
+    };
+    auto found = std::find_if(operTable().begin(), operTable().end(), named);
+    bool query = false;
     if (found == operTable().end()) {
-        return false;
+        found = std::find_if(queryTable().begin(), queryTable().end(), named);
+        if (found == queryTable().end()) {
+            return false;
+        }
+        query = true;
     }
     const OperSpec& spec = *found;
     const std::string verb = spec.verb;
@@ -2892,7 +3102,12 @@ bool MainWindow::runOperCommand(const QString& target, const QString& name,
         shown += QStringLiteral(" :") + trailing;
     }
     active_->session().sendCommand(verb, std::move(params), !trailing.isEmpty());
-    appendTo(where, LineKind::Server, QString(), tr("[oper] %1").arg(shown), QString(), false);
+    // A question needs no echo, its answer is the record; an operator's act
+    // gets one, so what went out can be checked.
+    if (!query) {
+        appendTo(where, LineKind::Server, QString(), tr("[oper] %1").arg(shown), QString(),
+                 false);
+    }
     return true;
 }
 
@@ -2920,11 +3135,13 @@ void MainWindow::usageError(const QString& target, const QString& name) {
             return;
         }
     }
-    for (const OperSpec& spec : operTable()) {
-        if (QString::fromLatin1(spec.names).split(QLatin1Char(' ')).contains(name)) {
-            appendTo(target, LineKind::Error, QString(),
-                     tr("Usage: %1").arg(QString::fromLatin1(spec.usage)));
-            return;
+    for (const auto* table : {&operTable(), &queryTable()}) {
+        for (const OperSpec& spec : *table) {
+            if (QString::fromLatin1(spec.names).split(QLatin1Char(' ')).contains(name)) {
+                appendTo(target, LineKind::Error, QString(),
+                         tr("Usage: %1").arg(QString::fromLatin1(spec.usage)));
+                return;
+            }
         }
     }
     appendTo(target, LineKind::Error, QString(), tr("Bad arguments to /%1").arg(name));
@@ -4654,6 +4871,18 @@ void MainWindow::showHelp(const QString& target) {
     }
     appendTo(target, LineKind::Server, QString(),
              tr("//text                     send a line that starts with a slash"));
+
+    appendTo(target, LineKind::Server, QString(), tr("Server queries:"));
+    std::size_t queryWidth = 0;
+    for (const OperSpec& spec : queryTable()) {
+        queryWidth = std::max(queryWidth, std::strlen(spec.usage));
+    }
+    for (const OperSpec& spec : queryTable()) {
+        appendTo(target, LineKind::Server, QString(),
+                 QStringLiteral("%1  %2")
+                     .arg(QString::fromLatin1(spec.usage), -static_cast<int>(queryWidth))
+                     .arg(QString::fromLatin1(spec.summary)));
+    }
 
     appendTo(target, LineKind::Server, QString(),
              tr("Operator commands (what a server offers varies; it says so if not):"));

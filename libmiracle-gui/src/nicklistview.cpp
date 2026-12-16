@@ -197,6 +197,23 @@ void populateNickMenu(QMenu& menu, const QString& nick, const QString& mask,
                 QStringLiteral("/kline %1 ").arg(ban));
         drafted(oper, NickListView::tr("G-line %1...").arg(ban),
                 QStringLiteral("/gline %1 ").arg(ban));
+        drafted(oper, NickListView::tr("&Shun %1...").arg(ban),
+                QStringLiteral("/shun %1 ").arg(ban));
+        drafted(oper, NickListView::tr("&Temporary shun..."),
+                QStringLiteral("/tempshun %1 ").arg(nick));
+        oper->addSeparator();
+        drafted(oper, NickListView::tr("Force &part..."),
+                QStringLiteral("/sapart %1 ").arg(nick));
+        drafted(oper, NickListView::tr("Force &join..."),
+                QStringLiteral("/sajoin %1 #").arg(nick));
+        drafted(oper, NickListView::tr("Change &nick..."),
+                QStringLiteral("/sanick %1 ").arg(nick));
+        drafted(oper, NickListView::tr("Change &host..."),
+                QStringLiteral("/chghost %1 ").arg(nick));
+        oper->addSeparator();
+        QObject::connect(oper->addAction(NickListView::tr("&Address (USERIP)")),
+                         &QAction::triggered, &menu,
+                         [command, nick]() { command(QStringLiteral("userip"), nick); });
     }
 }
 

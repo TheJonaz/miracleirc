@@ -242,7 +242,7 @@ build/apps/miracle/miracle</code></pre>
   <p>Sorted by rank and coloured by it: members in the window's text colour, <b>voice</b> blue, <b>op and halfop</b> green, <b>owner and admin</b> purple. People who join take their place in the order at once, as does a nick change. Right-click or double-click a nick for its menu.</p>
 
   <h3>The nick menu</h3>
-  <p>The same menu on the member list and on any nick in the scrollback: query, whois, op/deop, voice/devoice, CTCP (version, ping, time), kick, ban, kick-and-ban, ignore, and <b>Op/Voice → auto-op / auto-voice</b> on their host. When the server has told the client you are an IRC operator, an <b>Oper</b> section adds Kill, K-line and G-line, which put the command in the edit box for you to add a reason and duration.</p>
+  <p>The same menu on the member list and on any nick in the scrollback: query, whois, op/deop, voice/devoice, CTCP (version, ping, time), kick, ban, kick-and-ban, ignore, and <b>Op/Voice → auto-op / auto-voice</b> on their host. When the server has told the client you are an IRC operator, an <b>Oper</b> section adds Kill, K-line, G-line, Shun, Temporary shun, Force part, Force join, Change nick and Change host, which put the command in the edit box for you to add a reason and duration, and Address (USERIP).</p>
 </article>
 
 <!-- ============================================================ -->
@@ -341,6 +341,23 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/links [[server] mask]</td><td>List the servers linked to the network, with hop count and description.</td></tr>
   </table></div>
 
+  <h3>Asking the server</h3>
+  <p>Sent as typed; the answer arrives in the status window. A server that does not know one says so. The same questions are under <b>Oper → Server info</b> in the menu bar.</p>
+  <div class="tablebox"><table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td>/motd, /rules, /botmotd [server]</td><td>The message of the day, the rules, the message of the day for bots.</td></tr>
+    <tr><td>/lusers</td><td>How many users, servers and operators.</td></tr>
+    <tr><td>/version, /admin, /info, /time [server]</td><td>The server's software, who runs it, about the software, its clock.</td></tr>
+    <tr><td>/map</td><td>The network's servers as a tree.</td></tr>
+    <tr><td>/credits, /license</td><td>Who wrote the server, and its licence.</td></tr>
+    <tr><td>/helpop [topic]</td><td>The server's own help.</td></tr>
+    <tr><td>/who [mask] [flags]</td><td>Find users by mask.</td></tr>
+    <tr><td>/userhost, /userip, /ison &lt;nick…&gt;</td><td>The user@host or address of up to five nicks; which are online.</td></tr>
+    <tr><td>/knock &lt;#channel&gt; [reason]</td><td>Ask an invite-only channel to let you in.</td></tr>
+    <tr><td>/silence [+|-mask]</td><td>Have the server refuse messages from a mask, or list the refusals.</td></tr>
+    <tr><td>/setname &lt;real name&gt;</td><td>Change your real name without reconnecting.</td></tr>
+  </table></div>
+
   <h3>The session and the client</h3>
   <div class="tablebox"><table>
     <tr><th>Command</th><th>What it does</th></tr>
@@ -364,6 +381,7 @@ build/apps/miracle/miracle</code></pre>
 <article id="oper" data-title="IRC operator commands">
   <h2><span class="num">08</span>IRC operator commands</h2>
   <p>For server operators on ratbox, charybdis, solanum, UnrealIRCd and InspIRCd. Which ones a server knows, and who may use them, is the server's business: an unknown one answers 421, a forbidden one 481. Arguments go in the order you type them, so a ban's duration can come first (ratbox family) or after the mask (Unreal, InspIRCd). A reason of several words arrives whole. What went out is echoed, with an <code>/oper</code> password starred out.</p>
+  <p>The <b>Oper</b> menu in the menu bar has them too. Until the server says you are an operator it offers only the server questions and <b>Become an operator…</b>; after that it has Messages, Bans, Users, Stats and Server. Questions go straight out. Anything that needs a nick, a mask or a reason is put in the input line for you to finish and send with Enter, so nothing that removes people leaves on one click. Restart and Shut down ask first.</p>
   <div class="tablebox"><table>
     <tr><th>Command</th><th>What it does</th></tr>
     <tr><td>/oper &lt;name&gt; &lt;password&gt;</td><td>Become an IRC operator.</td></tr>
@@ -374,9 +392,14 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/zline, /gzline</td><td>Refuse an address before it registers; network-wide with gzline.</td></tr>
     <tr><td>/xline, /unxline</td><td>Ban by real name.</td></tr>
     <tr><td>/resv, /unresv</td><td>Reserve a channel or nick.</td></tr>
-    <tr><td>/shun, /unshun</td><td>Silence a user.</td></tr>
+    <tr><td>/shun &lt;user@host&gt; [time] &lt;reason&gt;</td><td>Keep someone connected but unable to act. Lifted with <code>/shun -user@host</code> on Unreal, or with no time on InspIRCd.</td></tr>
+    <tr><td>/tempshun [-]&lt;nick&gt; [reason]</td><td>Shun someone until they disconnect; <code>-nick</code> lifts it (Unreal).</td></tr>
+    <tr><td>/eline, /rmtkl</td><td>Exempt a mask from bans; remove every ban matching a mask (Unreal).</td></tr>
+    <tr><td>/spamfilter [add|del] …</td><td>List or change the spam filters, as the server spells it (Unreal). Start the last argument with <code>:</code> if it has spaces.</td></tr>
+    <tr><td>/dccdeny, /undccdeny</td><td>Refuse DCC of a file name, or lift that (Unreal).</td></tr>
     <tr><td>/wallops, /operwall, /globops, /locops</td><td>Message +w users, the other opers, opers network-wide, or this server's opers.</td></tr>
-    <tr><td>/sajoin, /sanick, /saquit</td><td>Put someone in a channel, change their nick, or make them quit.</td></tr>
+    <tr><td>/sajoin, /sapart, /sanick, /samode, /saquit</td><td>Put someone in a channel or take them out, change their nick, set modes without op, make them quit.</td></tr>
+    <tr><td>/sethost, /setident</td><td>Change your own host or ident.</td></tr>
     <tr><td>/chghost, /chgident, /chgname</td><td>Change someone's host, ident or real name.</td></tr>
     <tr><td>/stats &lt;letter&gt; [server]</td><td>Ask a server for its tables.</td></tr>
     <tr><td>/trace, /etrace</td><td>Follow the path to a server or user.</td></tr>
@@ -386,6 +409,12 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/sconnect</td><td>Server CONNECT (since <code>/connect</code> dials).</td></tr>
     <tr><td>/set &lt;option&gt; &lt;value&gt;</td><td>Change a server setting at runtime.</td></tr>
     <tr><td>/closeunreg</td><td>Server CLOSE: drop connections still registering.</td></tr>
+    <tr><td>/jumpserver &lt;server[:port]&gt; &lt;NEW|ALL&gt; &lt;reason&gt;</td><td>Send new users, or everyone, to another server (Unreal).</td></tr>
+    <tr><td>/opermotd, /addmotd, /addomotd</td><td>Show the operators' MOTD; add a line to the MOTD or to the operators' MOTD.</td></tr>
+    <tr><td>/sdesc &lt;text&gt;</td><td>Change this server's description.</td></tr>
+    <tr><td>/smodule [server]</td><td>Server MODULE: list its modules (since <code>/module</code> is the client's own).</td></tr>
+    <tr><td>/mkpasswd &lt;method&gt; &lt;password&gt;</td><td>Hash a password for the server config. The echo stars out the password.</td></tr>
+    <tr><td>/tsctl, /dns</td><td>The server's clock and resolver (Unreal).</td></tr>
     <tr><td>/die, /restart [server]</td><td>Shut down or restart the server. Both ask first.</td></tr>
   </table></div>
 </article>

@@ -26,6 +26,7 @@
 #include "miracle/session.h"
 
 class QMdiArea;
+class QMenu;
 class QMdiSubWindow;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -268,6 +269,13 @@ private:
     };
 
     [[nodiscard]] static const std::vector<OperSpec>& operTable();
+
+    /// Questions any user may ask a server (MOTD, LUSERS, WHO, ...), in the
+    /// same shape as the operator table but sent without an echo.
+    [[nodiscard]] static const std::vector<OperSpec>& queryTable();
+
+    /// Fills the menu bar's Oper menu for the active network.
+    void populateOperMenu(QMenu* menu);
 
     /// Runs `name` from the operator table. False if it is not there.
     bool runOperCommand(const QString& target, const QString& name, const QString& rest);

@@ -226,7 +226,7 @@ std::string formatTime(std::time_t when, std::string_view format) {
                                        "Thursday", "Friday", "Saturday"};
     const std::tm tm = localTime(when);
     const auto two = [](int v) {
-        char buf[8];
+        char buf[16];  // room for any int, not just the two digits a date field has
         std::snprintf(buf, sizeof buf, "%02d", v);
         return std::string(buf);
     };

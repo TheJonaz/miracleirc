@@ -170,6 +170,7 @@ NotesWindow::NotesWindow(QWidget* parent) : QDialog(parent) {
 
     checkedCount_ = new QLabel(feedbackPage);
     removeButton_ = new QPushButton(tr("Remove"), feedbackPage);
+    removeButton_->setToolTip(tr("Removes the highlighted lines (Delete)."));
     connect(removeButton_, &QPushButton::clicked, this, &NotesWindow::removeFeedback);
     sendButton_ = new QPushButton(tr("Send checked..."), feedbackPage);
     sendButton_->setToolTip(tr("Opens a new issue on the MiracleIRC tracker in your browser, "
@@ -345,7 +346,9 @@ void NotesWindow::addFeedback() {
         const QSignalBlocker blocker(feedback_);
         // Ticked from the start: writing it down here is already saying it
         // is one to send.
-        feedback_->scrollToItem(appendFeedback(text, true));
+        QListWidgetItem* item = appendFeedback(text, true);
+        feedback_->setCurrentItem(item);
+        feedback_->scrollToItem(item);
     }
     feedbackInput_->clear();
     saveFeedback();
@@ -372,9 +375,15 @@ void NotesWindow::feedbackChanged(QListWidgetItem* item) {
     if (text.isEmpty()) {
         const QSignalBlocker blocker(feedback_);
         delete item;
-    } else if (text != item->text()) {
-        const QSignalBlocker blocker(feedback_);
-        item->setText(text);
+    } else {
+        if (text != item->text()) {
+            const QSignalBlocker blocker(feedback_);
+            item->setText(text);
+        }
+        // A click on the box toggles it without selecting the row, which
+        // left Remove greyed out under the line just touched. The row you
+        // last did something to is the one Remove should mean.
+        feedback_->setCurrentItem(item);
     }
     saveFeedback();
     updateFeedbackButtons();

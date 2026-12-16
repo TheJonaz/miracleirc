@@ -66,7 +66,11 @@ client assumes and how to report a problem.
   `/tempshun`, `/spamfilter`, `/rmtkl`, `/dccdeny`, `/undccdeny`,
   `/jumpserver`, `/sethost`, `/setident`, `/opermotd`, `/addmotd`,
   `/addomotd`, `/sdesc`, `/smodule` (MODULE), `/mkpasswd` (password starred
-  in the echo), `/tsctl` and `/dns`. `/help` lists both groups.
+  in the echo), `/tsctl` and `/dns`. From ircd-ratbox: `/adminwall`,
+  `/adminkline`, `/admindline`, `/adminresv`, `/gungline`, `/unreject`,
+  `/testgecos`, `/chantrace`, `/masktrace`, `/modlist`, `/modload`,
+  `/modunload`, `/modrestart`, `/uhelp`, and for users `/users`, `/accept`,
+  `/monitor`, `/cnotice`, `/cprivmsg`. `/help` lists both groups.
 - **An Oper menu** in the menu bar: server questions for everyone, and once
   the server says you are an operator, Messages, Bans, Users, Stats and
   Server. Anything that needs a name or a reason is drafted into the input

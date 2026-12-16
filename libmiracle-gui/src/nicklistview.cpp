@@ -211,6 +211,9 @@ void populateNickMenu(QMenu& menu, const QString& nick, const QString& mask,
         drafted(oper, NickListView::tr("Change &host..."),
                 QStringLiteral("/chghost %1 ").arg(nick));
         oper->addSeparator();
+        drafted(oper, NickListView::tr("Admin K-line %1...").arg(ban),
+                QStringLiteral("/adminkline %1 ").arg(ban));
+        oper->addSeparator();
         QObject::connect(oper->addAction(NickListView::tr("&Address (USERIP)")),
                          &QAction::triggered, &menu,
                          [command, nick]() { command(QStringLiteral("userip"), nick); });

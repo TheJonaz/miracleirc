@@ -739,6 +739,7 @@ void MainWindow::populateOperMenu(QMenu* menu) {
     draft(talk, tr("&Globops (all operators)..."), QStringLiteral("/globops "), true);
     draft(talk, tr("&Locops (this server's operators)..."), QStringLiteral("/locops "), true);
     draft(talk, tr("&Operwall..."), QStringLiteral("/operwall "), true);
+    draft(talk, tr("&Adminwall (server admins)..."), QStringLiteral("/adminwall "), true);
 
     QMenu* bans = menu->addMenu(tr("&Bans"));
     draft(bans, tr("&Kill..."), QStringLiteral("/kill "), true);
@@ -750,6 +751,12 @@ void MainWindow::populateOperMenu(QMenu* menu) {
     draft(bans, tr("&Shun..."), QStringLiteral("/shun "), true);
     draft(bans, tr("&Temporary shun..."), QStringLiteral("/tempshun "), true);
     draft(bans, tr("&Exception (E-line)..."), QStringLiteral("/eline "), true);
+    draft(bans, tr("&X-line (real name)..."), QStringLiteral("/xline "), true);
+    draft(bans, tr("&Reserve a nick or channel (RESV)..."), QStringLiteral("/resv "), true);
+    QMenu* adminBans = bans->addMenu(tr("Only an admin can lift"));
+    draft(adminBans, tr("Admin K-line..."), QStringLiteral("/adminkline "), true);
+    draft(adminBans, tr("Admin D-line..."), QStringLiteral("/admindline "), true);
+    draft(adminBans, tr("Admin RESV..."), QStringLiteral("/adminresv "), true);
     bans->addSeparator();
     draft(bans, tr("Lift a K-line..."), QStringLiteral("/unkline "), true);
     draft(bans, tr("Lift a G-line..."), QStringLiteral("/ungline "), true);
@@ -791,10 +798,17 @@ void MainWindow::populateOperMenu(QMenu* menu) {
 
     QMenu* server = menu->addMenu(tr("Se&rver"));
     run(server, tr("&Trace"), QStringLiteral("trace"), QString(), true);
-    run(server, tr("&Modules"), QStringLiteral("smodule"), QString(), true);
+    run(server, tr("&Modules (MODULE)"), QStringLiteral("smodule"), QString(), true);
+    run(server, tr("Modules (MOD&LIST)"), QStringLiteral("modlist"), QString(), true);
     run(server, tr("Operators' &MOTD"), QStringLiteral("opermotd"), QString(), true);
     server->addSeparator();
-    run(server, tr("&Rehash (reread config)"), QStringLiteral("rehash"), QString(), true);
+    QMenu* rehash = server->addMenu(tr("&Rehash"));
+    run(rehash, tr("&Config"), QStringLiteral("rehash"), QString(), true);
+    // ratbox's options; Unreal spells its own with a dash (-motd, -ssl).
+    for (const char* option : {"BANS", "MOTD", "OMOTD", "HELP", "DNS", "TKLINES", "TDLINES"}) {
+        run(rehash, QString::fromLatin1(option), QStringLiteral("rehash"),
+            QString::fromLatin1(option), true);
+    }
     draft(server, tr("&Link a server (CONNECT)..."), QStringLiteral("/sconnect "), true);
     draft(server, tr("&Unlink a server (SQUIT)..."), QStringLiteral("/squit "), true);
     draft(server, tr("&Jump users to another server..."), QStringLiteral("/jumpserver "),
@@ -2863,6 +2877,18 @@ const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
          "keep someone connected but unable to act", F::Line, 1, nullptr},
         {"eline", "ELINE", "/eline <user@host> [types] [time] [reason]",
          "exempt a mask from bans, as the server spells it", F::Pass, 1, nullptr},
+        {"adminkline", "ADMINKLINE", "/adminkline <user@host> <reason>",
+         "a K-line only an admin can lift", F::Line, 1, nullptr},
+        {"admindline", "ADMINDLINE", "/admindline <ip> <reason>",
+         "a D-line only an admin can lift", F::Line, 1, nullptr},
+        {"adminresv", "ADMINRESV", "/adminresv <#channel|nick> <reason>",
+         "a reservation only an admin can lift", F::Line, 1, nullptr},
+        {"gungline", "GUNGLINE", "/gungline <user@host> <reason>",
+         "vote to lift a G-line (three opers, three servers)", F::Trailing, 1, nullptr},
+        {"unreject", "UNREJECT", "/unreject <ip>", "take an address out of the reject cache",
+         F::Pass, 1, nullptr},
+        {"testgecos", "TESTGECOS", "/testgecos <realname>",
+         "show which X-line a real name meets", F::Trailing, 0, nullptr},
         {"testline", "TESTLINE", "/testline <[nick!]user@host|ip>",
          "show which ban or auth block a mask meets", F::Pass, 1, nullptr},
         {"testmask", "TESTMASK", "/testmask <[nick!]user@host> [:realname]",
@@ -2873,6 +2899,8 @@ const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
         {"operwall", "OPERWALL", "/operwall <text>", "message the other operators",
          F::Trailing, 0, nullptr},
         {"globops", "GLOBOPS", "/globops <text>", "message the operators network-wide",
+         F::Trailing, 0, nullptr},
+        {"adminwall", "ADMINWALL", "/adminwall <text>", "message the server admins (+a)",
          F::Trailing, 0, nullptr},
         {"locops", "LOCOPS", "/locops <text>", "message this server's operators",
          F::Trailing, 0, nullptr},
@@ -2898,6 +2926,10 @@ const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
          F::Pass, 1, nullptr},
         {"trace", "TRACE", "/trace [server|nick]", "follow the path to a server or user",
          F::Pass, 0, nullptr},
+        {"chantrace", "CHANTRACE", "/chantrace <#channel>",
+         "trace everyone in a channel, with their server", F::Pass, 1, nullptr},
+        {"masktrace", "MASKTRACE", "/masktrace <[nick!]user@host> [realname]",
+         "trace the users a mask matches", F::Trailing, 1, nullptr},
         {"etrace", "ETRACE", "/etrace [-full|-v4|-v6|nick]",
          "list local users with their addresses", F::Pass, 0, nullptr},
         {"rehash", "REHASH", "/rehash [option]", "make the server reread its config",
@@ -2935,6 +2967,16 @@ const std::vector<MainWindow::OperSpec>& MainWindow::operTable() {
          F::Trailing, 0, nullptr},
         {"sdesc", "SDESC", "/sdesc <description>", "change this server's description",
          F::Trailing, 0, nullptr},
+        {"modlist", "MODLIST", "/modlist [match]", "list the server's modules (ratbox)",
+         F::Pass, 0, nullptr},
+        {"modload", "MODLOAD", "/modload <[path/]module.so>", "load a module into the server",
+         F::Pass, 1, nullptr},
+        {"modunload", "MODUNLOAD", "/modunload <module.so>", "unload a module from the server",
+         F::Pass, 1, nullptr},
+        {"modrestart", "MODRESTART", "/modrestart", "reload every module in the server",
+         F::Pass, 0, nullptr},
+        {"uhelp", "UHELP", "/uhelp [topic]", "the server's help as a user sees it",
+         F::Pass, 0, nullptr},
         {"smodule", "MODULE", "/smodule [server]",
          "list the server's loaded modules (MODULE; /module is the client's)",
          F::Pass, 0, nullptr},
@@ -2981,6 +3023,16 @@ const std::vector<MainWindow::OperSpec>& MainWindow::queryTable() {
          nullptr},
         {"knock", "KNOCK", "/knock <#channel> [reason]", "ask an invite-only channel in",
          F::Trailing, 1, nullptr},
+        {"users", "USERS", "/users [server]", "local and global user counts", F::Pass, 0,
+         nullptr},
+        {"accept", "ACCEPT", "/accept <nick|-nick|*>",
+         "who may message you while you are +g (caller ID)", F::Pass, 1, nullptr},
+        {"monitor", "MONITOR", "/monitor <+|-> <nick[,nick]>|C|L|S",
+         "be told when nicks come and go", F::Pass, 1, nullptr},
+        {"cnotice", "CNOTICE", "/cnotice <nick> <#channel> <text>",
+         "a notice past the flood limits, as a channel op", F::Trailing, 2, nullptr},
+        {"cprivmsg", "CPRIVMSG", "/cprivmsg <nick> <#channel> <text>",
+         "a message past the flood limits, as a channel op", F::Trailing, 2, nullptr},
         {"silence", "SILENCE", "/silence [+|-mask]", "refuse messages from a mask at the server",
          F::Pass, 0, nullptr},
         {"setname", "SETNAME", "/setname <real name>", "change your real name", F::Trailing,

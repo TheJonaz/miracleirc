@@ -354,6 +354,10 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/who [mask] [flags]</td><td>Find users by mask.</td></tr>
     <tr><td>/userhost, /userip, /ison &lt;nick…&gt;</td><td>The user@host or address of up to five nicks; which are online.</td></tr>
     <tr><td>/knock &lt;#channel&gt; [reason]</td><td>Ask an invite-only channel to let you in.</td></tr>
+    <tr><td>/users [server]</td><td>Local and global user counts.</td></tr>
+    <tr><td>/accept &lt;nick|-nick|*&gt;</td><td>Who may message you while you are +g (caller ID).</td></tr>
+    <tr><td>/monitor + nick[,nick] | - nick | C | L | S</td><td>Be told when nicks come and go.</td></tr>
+    <tr><td>/cnotice, /cprivmsg &lt;nick&gt; &lt;#channel&gt; &lt;text&gt;</td><td>A notice or message that skips the flood limits, as an op or voice in a shared channel.</td></tr>
     <tr><td>/silence [+|-mask]</td><td>Have the server refuse messages from a mask, or list the refusals.</td></tr>
     <tr><td>/setname &lt;real name&gt;</td><td>Change your real name without reconnecting.</td></tr>
   </table></div>
@@ -392,18 +396,24 @@ build/apps/miracle/miracle</code></pre>
     <tr><td>/zline, /gzline</td><td>Refuse an address before it registers; network-wide with gzline.</td></tr>
     <tr><td>/xline, /unxline</td><td>Ban by real name.</td></tr>
     <tr><td>/resv, /unresv</td><td>Reserve a channel or nick.</td></tr>
+    <tr><td>/adminkline, /admindline, /adminresv</td><td>A K-line, D-line or reservation that only an admin can lift (ratbox). A K-line reason can end in <code>| oper reason</code>.</td></tr>
+    <tr><td>/gungline &lt;user@host&gt; &lt;reason&gt;</td><td>Vote to lift a G-line; three opers on three servers must agree (ratbox).</td></tr>
+    <tr><td>/unreject &lt;ip&gt;</td><td>Take an address out of the reject cache (ratbox).</td></tr>
     <tr><td>/shun &lt;user@host&gt; [time] &lt;reason&gt;</td><td>Keep someone connected but unable to act. Lifted with <code>/shun -user@host</code> on Unreal, or with no time on InspIRCd.</td></tr>
     <tr><td>/tempshun [-]&lt;nick&gt; [reason]</td><td>Shun someone until they disconnect; <code>-nick</code> lifts it (Unreal).</td></tr>
     <tr><td>/eline, /rmtkl</td><td>Exempt a mask from bans; remove every ban matching a mask (Unreal).</td></tr>
     <tr><td>/spamfilter [add|del] …</td><td>List or change the spam filters, as the server spells it (Unreal). Start the last argument with <code>:</code> if it has spaces.</td></tr>
     <tr><td>/dccdeny, /undccdeny</td><td>Refuse DCC of a file name, or lift that (Unreal).</td></tr>
-    <tr><td>/wallops, /operwall, /globops, /locops</td><td>Message +w users, the other opers, opers network-wide, or this server's opers.</td></tr>
+    <tr><td>/wallops, /operwall, /globops, /locops, /adminwall</td><td>Message +w users, the other opers, opers network-wide, this server's opers, or the server admins (+a, ratbox).</td></tr>
     <tr><td>/sajoin, /sapart, /sanick, /samode, /saquit</td><td>Put someone in a channel or take them out, change their nick, set modes without op, make them quit.</td></tr>
     <tr><td>/sethost, /setident</td><td>Change your own host or ident.</td></tr>
     <tr><td>/chghost, /chgident, /chgname</td><td>Change someone's host, ident or real name.</td></tr>
     <tr><td>/stats &lt;letter&gt; [server]</td><td>Ask a server for its tables.</td></tr>
     <tr><td>/trace, /etrace</td><td>Follow the path to a server or user.</td></tr>
-    <tr><td>/testline, /testmask</td><td>See which ban or how many users a mask matches.</td></tr>
+    <tr><td>/testline, /testmask, /testgecos</td><td>See which ban or how many users a mask matches, or which X-line a real name meets.</td></tr>
+    <tr><td>/chantrace &lt;#channel&gt;, /masktrace &lt;mask&gt; [realname]</td><td>Trace everyone in a channel, or everyone a mask matches, with their server (ratbox).</td></tr>
+    <tr><td>/modlist, /modload, /modunload, /modrestart</td><td>List, load, unload or reload the server's modules (ratbox).</td></tr>
+    <tr><td>/uhelp [topic]</td><td>The server's help as a user sees it.</td></tr>
     <tr><td>/rehash [option]</td><td>Make the server reread its config.</td></tr>
     <tr><td>/squit &lt;server&gt; [reason]</td><td>Unlink a server.</td></tr>
     <tr><td>/sconnect</td><td>Server CONNECT (since <code>/connect</code> dials).</td></tr>
